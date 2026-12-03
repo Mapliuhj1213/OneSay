@@ -184,7 +184,7 @@ public class B5StdioChannelTest {
         String helper = src("app/src/com/onesay/assistant/v2/fastscreen/HelperMain.java");
         assertTrue(helper.contains("final boolean stdio = FsProtocol.launchPinAllowed(proc, me, sPkg);"));
         assertTrue("标准输出只放协议帧", helper.contains("if (stdio) System.setOut(System.err);"));
-        assertTrue(helper.contains("if (stdio) startStdio(stdout);"));
+        assertTrue(helper.contains("startStdio(stdout);"));   // [mika-route D] 非 stdio 起法已提前 exit(2)，不再 if (stdio) 守门
         assertTrue("通道上先核 App 身份", helper.contains("String deny = authorize(sUid);"));
         String bridge = src("app/src/com/onesay/assistant/v2/platform/ShizukuBridge.java");
         assertFalse("标准输出不能再被读掉", bridge.contains("drain(\"shz-helper-out\""));
@@ -192,7 +192,7 @@ public class B5StdioChannelTest {
         assertTrue(bridge.contains("sPipes = new HelperPipes(p, stdout, stdin);"));
         String fs = src("app/src/com/onesay/assistant/v2/fastscreen/FastScreen.java");
         assertTrue("Shizuku 拉起成功后先试标准输入输出", fs.contains("if (openStdio(t0)) return true;"));
-        assertTrue(fs.contains("if (mSock != null || mPipes != null) return true;"));
+        assertTrue(fs.contains("if (mPipes != null) return true;"));   // [mika-route D] mSock 字段随 LocalSocket 客户端删除
         assertTrue("请求有超时看门狗", fs.contains("if (pp != null) mDog.arm(SO_TIMEOUT_MS, killer(pp));"));
     }
 }

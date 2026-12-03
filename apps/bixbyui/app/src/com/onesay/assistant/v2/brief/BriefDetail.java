@@ -30,8 +30,7 @@ public final class BriefDetail {
 
     public static final String BRIEF_JSON = "/data/data/" + BriefState.SENDER_PKG + "/files/brief/brief.json";
     public static final String READ_CMD = "cat " + BRIEF_JSON;
-    /** ★ IPC-6：读属主 uid + brief.json 内容的只读命令（常量，不拼接任何广播内容），给 {@link #reconcileTitle} 对账。 */
-    public static final String VERIFY_CMD = "stat -c %u " + BRIEF_JSON + " && cat " + BRIEF_JSON;
+    // [mika-route D] VERIFY_CMD（stat + cat brief.json 的 root 命令）已删：DETAIL 标题对账暂无可信来源，见 reconcileTitle
     public static final String ISLAND_ID = "brief.detail";
     static final int MAX_TITLE = 80;
     static final int MAX_ANSWER = 400;
@@ -84,7 +83,7 @@ public final class BriefDetail {
     /**
      * 「详细说说」的标题对账（纯函数）。标题只认 v2 私有目录里的 brief.json：
      * <ol>
-     *   <li>{@link #VERIFY_CMD} 输出第一行 = brief.json 属主 uid，必须等于 PackageManager 里 v2 的 uid（只有 v2 / root 能写）；</li>
+     *   <li>[mika-route D] 原 VERIFY_CMD 输出第一行 = brief.json 属主 uid 的一档已删；恢复前需伴侣通道先给一个 DETAIL 读接口，否则对账一律拒绝；</li>
      *   <li>取 news[index] 作为标题；没有 → 拒绝（不退回广播文案）；</li>
      *   <li>index 0 / 1 时广播带了 l2 / l3（非空）就必须与文件逐字一致（同口径清洗后比较），不一致 → 拒绝。</li>
      * </ol>
@@ -147,12 +146,6 @@ public final class BriefDetail {
     }
 
     // ------------------------------------------------------------------ Android 一侧
-
-    /** ★ IPC-6：经 root 守护跑常量命令 {@link #VERIFY_CMD}（属主 uid + brief.json）；没跑成返回 null。 */
-    static String readOwnedBriefJson(Context app) {
-        com.onesay.assistant.v2.executor.ShellExecutor.ShellResponse r = new com.onesay.assistant.v2.executor.ShellExecutor(app).execute(VERIFY_CMD);
-        return r != null && r.isSuccess() ? r.output : null;
-    }
 
     /**
      * 后台线程：搜索 → 大模型 → 岛 + TTS。

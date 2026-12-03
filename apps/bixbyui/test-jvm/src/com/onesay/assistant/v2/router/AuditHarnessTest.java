@@ -32,7 +32,7 @@ import static org.junit.Assert.*;
  * 共 ≥500 句，逐条在 JVM 路由模型（{@link RouteLayerModel}，复刻 shouldUseAgentLoop + cascade）里跑，抓五类：
  * <ol>
  *   <li><b>ASK</b> 多余追问：批量 / 信息已全的句子落到 CLARIFY，或单步能力缺必填参数（线上会 SlotFiller 反问）；</li>
- *   <li><b>DENY</b> 无确认卡硬拒：单步 shell 能力的命令被 exec 守护 v4.4 判定模式拒（线上 = DAEMON_DENIED，无卡无降级）；</li>
+ *   <li><b>DENY</b> 无确认卡硬拒：单步 shell 能力的命令被 Shizuku 白名单拒（[mika-route D] 原 exec 守护 v4.4 判定模式已删，改为白名单 + 本地救援同口径判定）；</li>
  *   <li><b>PRE</b> 漏前置：导航没走带「定位前置」的导航模板；依赖蓝牙 / NFC / WiFi 的句子单步执行却不带前置开关；</li>
  *   <li><b>SLOW</b> 不必要的慢路径：能模板却进 LLM / AgentLoop / GUI；诊断句被单步开关模板误吃也记在这里（路径不当）；</li>
  *   <li><b>LEAK</b> 回吐 / 泄漏：热词表 / 提示词回吐没被 PromptLeakGuard 拦，或正常指令被误拦。</li>
@@ -132,18 +132,27 @@ public class AuditHarnessTest {
         return miss;
     }
 
-    static final Map<String, String> DAEMON_CACHE = new HashMap<String, String>();
+    static final Map<String, String> WL_CACHE = new HashMap<String, String>();
 
-    static String daemon(String cmd) throws Exception {
-        String v = DAEMON_CACHE.get(cmd);
+    /** [mika-route D] 守护判定模式已删：改按运行时同口径判定 —— 本地救援（改写 / App 内 VIEW / 本地音量）先算放行，
+     * 剩下的过 Shizuku 白名单。返回 "ALLOW…" / "DENY <原因>"，与旧 check() 同格式。 */
+    static String wlCheck(String cmd) throws Exception {
+        String v = WL_CACHE.get(cmd);
         if (v == null) {
-            v = com.onesay.assistant.v2.sec.SecIntExecWhitelistCiTest.check(cmd);
-            DAEMON_CACHE.put(cmd, v);
+            com.onesay.assistant.v2.platform.ShizukuCompat.Rewrite w = com.onesay.assistant.v2.platform.ShizukuCompat.rewrite(cmd);
+            String c2 = w != null ? w.command : cmd;
+            com.onesay.plugin.exec.shizuku.ShizukuWhitelist.Verdict vd =
+                    new com.onesay.plugin.exec.shizuku.ShizukuWhitelist("com.onesay.assistant").check(c2);
+            if (vd.allowed) v = "ALLOW" + (w != null ? " (rewrite)" : "");
+            else if (w == null && com.onesay.assistant.v2.platform.ShizukuCompat.viewUri(cmd) != null) v = "ALLOW (app-view)";
+            else if (w == null && com.onesay.assistant.v2.platform.ShizukuCompat.mediaVolume(cmd) >= -2) v = "ALLOW (local-audio)";
+            else v = vd.toString();
+            WL_CACHE.put(cmd, v);
         }
         return v;
     }
 
-    /** 单步 shell 能力（没有 ShellPrograms 覆盖的）实际发给守护的命令；闹钟不经守护。 */
+    /** 单步 shell 能力（没有 ShellPrograms 覆盖的）实际发给执行后端的命令；闹钟不经后端。 */
     static List<String> daemonCmds(Invocation inv) {
         List<String> out = new ArrayList<String>();
         for (Invocation s : steps(inv)) {
@@ -151,7 +160,7 @@ public class AuditHarnessTest {
             if (c == null) continue;
             if ("alarmbridge".equals(c.executorType)) continue;   // 闹钟走 OneSay 时钟接口 / 系统 AlarmClock，不经守护
             if (!"shell".equals(c.executorType) || c.cmdTemplate == null) continue;
-            if (com.onesay.assistant.v2.executor.backend.ShellPrograms.forSign(s.sign) != null) continue;   // 程序化命令由 SecIntExecWhitelistCiTest 逐条守
+            if (com.onesay.assistant.v2.executor.backend.ShellPrograms.forSign(s.sign) != null) continue;   // 程序化命令由 Shizuku 白名单逐条守（Fix1118ShizukuWhitelistTest）
             Map<String, String> slots = new HashMap<String, String>();
             if (s.args != null) {
                 Iterator<String> it = s.args.keys();
@@ -193,7 +202,6 @@ public class AuditHarnessTest {
 
     static List<Finding> audit() throws Exception {
         List<Finding> out = new ArrayList<Finding>();
-        boolean sh = com.onesay.assistant.v2.sec.SecIntExecWhitelistCiTest.haveSh();
         com.onesay.assistant.plug.leakguard.core.PromptLeakGuard guard = productionGuard();
         for (Row r : rows) {
             RouteLayerModel.Result res = model.predict(r.utt);
@@ -226,10 +234,10 @@ public class AuditHarnessTest {
                 else if (sr.text.contains("记住了") || sr.text.contains("记下了")) out.add(new Finding("SLOW", r, "日程回执像记一记：" + sr.text));
             }
 
-            // ② DENY
-            if (sh && land != null) {
+            // ② DENY（[mika-route D] 白名单是纯 Java 判定，不再需要 haveSh 守门）
+            if (land != null) {
                 for (String c : daemonCmds(land)) {
-                    String v = daemon(c);
+                    String v = wlCheck(c);
                     if (v.startsWith("DENY")) out.add(new Finding("DENY", r, v + " ← " + c));
                 }
             }

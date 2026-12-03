@@ -35,8 +35,7 @@ public final class BriefState {
     public static final String ACTION = "com.onesay.clock.BRIEF_STATE";
     /** v2 的状态文件（Context.getFilesDir() = /data/data/&lt;pkg&gt;/files，V2Wiring.store = files/v2）。 */
     public static final String STATE_FILE = "/data/data/" + SENDER_PKG + "/files/state.json";
-    /** 读属主 uid + 内容的只读命令（常量，不拼接任何广播内容）。 */
-    public static final String VERIFY_CMD = "stat -c %u " + STATE_FILE + " && cat " + STATE_FILE;
+    // [mika-route D] VERIFY_CMD（stat + cat state.json 的 root 命令）已删：来源对账只剩伴侣连接（briefStateViaLink）
     /** 状态文件写入时间与收到广播的最大间隔。 */
     public static final long FRESH_MS = 2L * 60L * 1000L;
     /** 岛上活动 id（同一时刻只有一份简报）。 */
@@ -118,7 +117,7 @@ public final class BriefState {
     /**
      * 来源校验（纯函数）。
      *
-     * @param shellOut    {@link #VERIFY_CMD} 的输出（第一行属主 uid，其余是 state.json）；null = 没跑成
+     * @param shellOut    伴侣连接取回的 state.json 拼装输出（第一行属主 uid，其余是 state.json）；null = 没跑成
      * @param expectedUid PackageManager 里 com.onesay.clock 的 uid；&lt; 0 = 没装
      * @param ev          广播解析结果
      * @param nowMs       收到广播的时刻

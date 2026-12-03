@@ -50,7 +50,7 @@ public final class LabelRender {
         StringBuilder b = new StringBuilder();
         b.append('[').append(e.id).append("] ").append(e.role.length() > 0 ? e.role : e.kind());
         if (e.label.length() > 0) {
-            b.append("「").append(e.label).append("」");
+            b.append("「").append(UiTree.displayLabel(e)).append("」");   // ★ exec-chain P5：标题/摘要拆开标明
             if (A11yLabeler.SRC_RID.equals(e.nameSrc) || A11yLabeler.SRC_DESC.equals(e.nameSrc)) b.append("推断");
             else if (A11yLabeler.SRC_HINT.equals(e.nameSrc)) b.append("提示");
         }

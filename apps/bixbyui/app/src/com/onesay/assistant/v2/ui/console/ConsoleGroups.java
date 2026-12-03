@@ -24,7 +24,7 @@ public final class ConsoleGroups {
             {CONNECT, "连接", "电脑联动 · 多设备执行端 · 连接器"},
             {PERM, "权限与审批", "系统权限 · 屏幕与剪贴板 · 以后这类不用问"},
             {MODEL, "模型与密钥", "主模型 · 备用模型 · 语音识别 Key · 思考模式 · 邮箱"},
-            {VOICE, "语音", "声纹 · 唤醒手感 · 提示音 · 朗读"},
+            {VOICE, "语音", "唤醒手感 · 提示音 · 朗读"},
             {ACT, "替你操作", "替你操作 App · 接口优先 · 浏览器跑腿 · 控屏颜色"},
             {FEATURES, "功能", "灵动岛 · 主动建议 · 日程 · 待办 · 定时任务 · 计划 App"},
             {DOWNLOAD, "下载", "把视频 / 音频链接下到电脑"},
@@ -111,9 +111,7 @@ public final class ConsoleGroups {
             {"功能与权限 · 权限与运行 · 麦克风", "设置 · 权限与审批 · 系统权限 · 麦克风", "ui/console/GroupPages.java", "\"麦克风\""},
             {"功能与权限 · 其他（没迁移的旧插件卡片）", "开发者 · 诊断与摘要 · 其他", "ui/console/GroupPages.java", "addConsoleCards(c, legacy)"},
             // ---- 语音
-            {"语音 · 声纹（录制 / 取消录制）", "设置 · 语音 · 声纹", "ui/console/VoicePage.java", "\"取消录制\""},
             {"语音 · 唤醒手感（按下即听 / 息屏说「我在」/ 抢话不丢字 / 自适应断句）", "设置 · 语音 · 唤醒手感", "ui/console/VoicePage.java", "\"唤醒手感\""},
-            {"语音 · 唤醒提示音", "设置 · 语音 · 唤醒提示音", "ui/console/VoicePage.java", "\"唤醒提示音\""},
             {"语音 · 回应 · 语音问就语音答", "设置 · 语音 · 朗读 · 语音问就语音答", "ui/console/VoicePage.java", "\"语音问就语音答\""},
             {"语音 · 回应 · 朗读完整回答", "设置 · 语音 · 朗读 · 朗读完整回答", "ui/console/VoicePage.java", "\"朗读完整回答\""},
             {"语音 · 回应 · 打字问也读出来", "设置 · 语音 · 朗读 · 打字问也读出来", "ui/console/VoicePage.java", "\"打字问也读出来\""},

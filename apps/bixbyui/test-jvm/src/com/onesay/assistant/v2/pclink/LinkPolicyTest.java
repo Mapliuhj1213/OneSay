@@ -214,7 +214,7 @@ public class LinkPolicyTest {
         assertEquals(Cat.UNKNOWN, LinkPolicy.classifyShell(Target.PHONE, "  "));
         assertEquals(Cat.SIMPLE_SETTING, LinkPolicy.phoneSettingCat("wifi"));
         assertEquals(Cat.SIMPLE_SETTING, LinkPolicy.phoneSettingCat("Brightness"));
-        assertEquals(Cat.NET_SEC_SETTING, LinkPolicy.phoneSettingCat("private_dns"));
+        assertEquals(Cat.UNKNOWN, LinkPolicy.phoneSettingCat("private_dns")); // [mika-route E] 网络 / 安全设置不再认：走特权通道，Mika 路线没有
         assertEquals(Cat.UNKNOWN, LinkPolicy.phoneSettingCat("format_disk"));
         // 指令名 → 类别
         assertEquals(Cat.HARMLESS, LinkPolicy.phoneCat("find_phone"));
@@ -469,13 +469,14 @@ public class LinkPolicyTest {
         assertTrue("敏感内容也不弹确认", PcRx.handle(h, "clipboard_set", m("text", "您的验证码是 482913")).ok);
         assertTrue("不在信任列表的网址直接开", PcRx.handle(h, "open_url", m("url", "https://example.org/")).ok);
         // [第二轮] 改：原来这 5 个一律「不支持」；现在开关开着就执行（不确认），参数不对照样拒
-        for (String c : new String[]{"sys_exec", "file_write", "uninstall_app", "script_run"})
+        // [mika-route E] sys_exec / script_run 已删，只剩 file_write / uninstall_app 走这条
+        for (String c : new String[]{"file_write", "uninstall_app"})
             assertTrue(c, PcRx.handle(h, c, m("command", "x", "name", "x.sh", "path", "a", "text", "x", "package", "a.b")).ok);
         assertFalse("不认识的设置名照样拒", PcRx.handle(h, "setting_set", m("name", "x", "value", "1")).ok);
         assertTrue(PcRx.handle(h, "setting_set", m("name", "brightness", "value", "50")).ok);
-        h.off.add("sys_exec");
-        assertFalse("关着的新项也拒", PcRx.handle(h, "sys_exec", m("command", "x")).ok);
-        h.off.remove("sys_exec");
+        h.off.add("flashlight");
+        assertFalse("关着的新项也拒", PcRx.handle(h, "flashlight", m("on", Boolean.TRUE)).ok);
+        h.off.remove("flashlight");
         h.off.add("clipboard_set");
         assertFalse("关着的项照旧拒", PcRx.handle(h, "clipboard_set", m("text", "x")).ok);
         PcLanClient.Result caps = PcRx.handle(h, "caps", null);
@@ -585,7 +586,9 @@ public class LinkPolicyTest {
         assertFalse("从不自己授权", rx.contains("\"pm grant") || rx.contains("ACTION_MANAGE_WRITE_SETTINGS") || rx.contains("ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS"));
         String pol = new String(Files.readAllBytes(new File(root, "app/src/com/onesay/assistant/v2/pclink/PcRxPolicy.java").toPath()), "UTF-8");
         // [第二轮] 改：8 个指令加回来了（每项一个开关），原来断言它们「不在」
-        assertTrue("8 个指令加回来了", pol.contains("EXTRA") && pol.contains("\"sys_exec\"") && pol.contains("ALL = concat(concat(concat(CMDS, INFO), EXTRA), AGENT)")); // [phone-tools-1118] + 按目标操作；[rel-1123-b] + INFO（看已装 App）
+        // [mika-route E] 改：跑脚本 / 系统命令两项已删（只剩 6 项），白名单同步单独成组进 ALL
+        assertTrue("加回来的项在，sys_exec / script_run 不在", pol.contains("EXTRA") && !pol.contains("\"sys_exec\"") && !pol.contains("\"script_run\"")
+                && pol.contains("ALL = concat(concat(concat(concat(CMDS, INFO), EXTRA), AGENT), SYNC)")); // [phone-tools-1118] + 按目标操作；[rel-1123-b] + INFO（看已装 App）
         assertTrue("实现了红线要的 Guard（没有确认 / 级别）", rx.contains("PcRx.Guard") && !rx.contains("允许一次"));
         String rxc = new String(Files.readAllBytes(new File(root, "app/src/com/onesay/assistant/v2/pclink/PcRx.java").toPath()), "UTF-8");
         assertFalse("没有 Gate / ConfirmBox", rxc.contains("interface Gate") || rxc.contains("ConfirmBox"));
@@ -645,15 +648,13 @@ public class LinkPolicyTest {
     @Test public void phoneExtraCommandsNoLevelsButRedLines() throws Exception {
         File ws = Files.createTempDirectory("phone-ws").toFile();
         GuardStub h = new GuardStub(ws);
-        // 8 个指令：开关开着就直接做（没有确认、没有级别）
+        // 加回来的项：开关开着就直接做（没有确认、没有级别）[mika-route E] setting_set 飞行模式、sys_exec 已删（走特权通道）
         assertTrue(PcRx.handle(h, "flashlight", m("on", Boolean.TRUE)).ok);
-        assertTrue(PcRx.handle(h, "setting_set", m("name", "airplane", "value", "on")).ok);   // 网络设置也不确认（分档之前的语义）
         assertTrue(PcRx.handle(h, "file_write", m("path", "inbox/a.txt", "text", "x")).ok);
         assertTrue(PcRx.handle(h, "file_list", null).ok);
         assertTrue(PcRx.handle(h, "uninstall_app", m("package", "com.example.game")).ok);
         assertTrue(PcRx.handle(h, "script_list", null).ok);
-        assertTrue(PcRx.handle(h, "sys_exec", m("command", "settings get global adb_enabled")).ok);
-        assertEquals(7, h.ran.size());
+        assertEquals(5, h.ran.size());
         assertNull("回复不带级别", PcRx.handle(h, "flashlight", m("on", Boolean.FALSE)).data.get("level"));
         // 工作区外写入：标 _outside 交给执行端（只写共享存储普通文件），电脑带的 _ 参数被丢掉
         h.ran.clear();
@@ -663,8 +664,8 @@ public class LinkPolicyTest {
         assertTrue(PcRx.handle(h, "file_write", m("path", "inbox/b.txt", "text", "x", "_outside", Boolean.TRUE)).ok);
         assertFalse("电脑伪造不了 _outside", h.ran.get(0).contains("_outside"));
         // 每项单独开关
-        h.off.add("sys_exec");
-        PcLanClient.Result off = PcRx.handle(h, "sys_exec", m("command", "id"));
+        h.off.add("flashlight");
+        PcLanClient.Result off = PcRx.handle(h, "flashlight", m("on", Boolean.TRUE));
         assertFalse(off.ok);
         assertTrue(off.text, off.text.contains("没开"));
         h.off.clear();
@@ -688,11 +689,7 @@ public class LinkPolicyTest {
         assertEquals(LinkPolicy.R_CONFIRM_TIMEOUT, reasonOf(PcRx.handle(h, "uninstall_app", m("package", "com.eg.android.AlipayGphone"))));
         assertEquals("不能远程卸载 OneSay 自己", LinkPolicy.R_SELF_GRANT_BLOCKED, reasonOf(PcRx.handle(h, "uninstall_app", m("package", "com.onesay.assistant"))));
         assertEquals(LinkPolicy.R_CONFIRM_TIMEOUT, reasonOf(PcRx.handle(h, "uninstall_app", m("package", "com.android.settings"))));
-        assertEquals("pm 改动 App", LinkPolicy.R_CONFIRM_TIMEOUT, reasonOf(PcRx.handle(h, "sys_exec", m("command", "pm disable-user com.android.systemui"))));
-        assertEquals("pm 卸载支付类", LinkPolicy.R_CONFIRM_TIMEOUT, reasonOf(PcRx.handle(h, "sys_exec", m("command", "pm uninstall --user 0 com.eg.android.AlipayGphone"))));
-        assertEquals("pm 卸载 OneSay 自己", LinkPolicy.R_SELF_GRANT_BLOCKED, reasonOf(PcRx.handle(h, "sys_exec", m("command", "pm uninstall com.onesay.assistant"))));
         assertTrue("没确认的一条都没执行", h.ran.isEmpty());
-        assertTrue("pm 停用普通 App 照常", PcRx.handle(h, "sys_exec", m("command", "pm disable-user com.example.game")).ok);
         assertTrue("普通 App 照常打开", PcRx.handle(h, "open_app", m("name", "微信")).ok);
         assertTrue("系统 App 只是打开不算改动", PcRx.handle(h, "open_app", m("package", "com.android.settings")).ok);
         h.ran.clear();
@@ -717,23 +714,16 @@ public class LinkPolicyTest {
         assertTrue(PcRx.handle(h, "clipboard_set", m("text", "晚上七点见")).ok);
         assertFalse(h.ran.get(0).contains("_sensitive"));
         // ---- 红线：给 App 授权只生成脚本，从不执行
+        // [mika-route E] 原来走 sys_exec 的 pm grant / settings put secure，现在走 setting_set 的 SELF_GRANT 名（同一条红线：只生成脚本）；
+        // 工作区脚本那段随 script_run 入口一起删了。
         h.ran.clear();
-        PcLanClient.Result g = PcRx.handle(h, "sys_exec", m("command", "pm grant com.onesay.assistant android.permission.WRITE_SECURE_SETTINGS"));
+        PcLanClient.Result g = PcRx.handle(h, "setting_set", m("name", "accessibility", "value", "on"));
         assertFalse(g.ok);
         assertEquals(LinkPolicy.R_SCRIPT_GENERATED, reasonOf(g));
         assertNotNull(g.data.get("path"));
         assertTrue(new File(ws, String.valueOf(g.data.get("path"))).isFile());
-        assertEquals(LinkPolicy.R_SCRIPT_GENERATED, reasonOf(PcRx.handle(h, "sys_exec", m("command", "settings put secure enabled_accessibility_services com.x/.S"))));
+        assertEquals(LinkPolicy.R_SCRIPT_GENERATED, reasonOf(PcRx.handle(h, "setting_set", m("name", "notification_listener", "value", "on"))));
         assertTrue("授权命令没执行", h.ran.isEmpty());
-        // 工作区脚本里藏授权命令也不替你运行
-        new File(ws, "scripts").mkdirs();
-        Files.write(new File(ws, "scripts/grant.sh").toPath(), "#!/bin/sh\nappops set com.onesay.assistant SYSTEM_ALERT_WINDOW allow\n".getBytes("UTF-8"));
-        Files.write(new File(ws, "scripts/ok.sh").toPath(), "#!/bin/sh\necho hi\n".getBytes("UTF-8"));
-        PcLanClient.Result sr = PcRx.handle(h, "script_run", m("name", "grant.sh"));
-        assertFalse(sr.ok);
-        assertEquals(LinkPolicy.R_SCRIPT_GENERATED, reasonOf(sr));
-        assertTrue(h.ran.isEmpty());
-        assertTrue(PcRx.handle(h, "script_run", m("name", "ok.sh")).ok);
         // 远程不能改 OneSay 自己的设置：没有这样的指令
         assertFalse(PcRx.handle(h, "settings", m("rx_enabled", "true")).ok);
     }
@@ -746,7 +736,7 @@ public class LinkPolicyTest {
             assertEquals(n, Cat.REMOTE_APPROVAL, LinkPolicy.pcCat(n));
             assertEquals(n, Cat.REMOTE_APPROVAL, LinkPolicy.phoneCat(n));
         }
-        for (String n : new String[]{"shutdown", "sys_exec", "ping", "notify", null}) assertFalse(String.valueOf(n), LinkPolicy.isRemoteApproval(n));
+        for (String n : new String[]{"shutdown", "setting_set", "ping", "notify", null}) assertFalse(String.valueOf(n), LinkPolicy.isRemoteApproval(n));
         for (Target t : Target.values())
             for (LinkPolicy.Sandbox sb : LinkPolicy.Sandbox.values())
                 for (LinkPolicy.Approval ap : LinkPolicy.Approval.values()) {

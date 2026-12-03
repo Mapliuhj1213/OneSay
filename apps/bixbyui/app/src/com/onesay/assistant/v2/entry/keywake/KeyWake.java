@@ -12,8 +12,6 @@ import com.onesay.plugin.api.entry.EntryTrigger;
  *       在时间窗（默认 {@link #DEFAULT_WINDOW_MS} ms，可调）内成对出现来判定；通话中（距离传感器熄屏）与超时熄屏不算；</li>
  *   <li>{@link Trigger#VOLUME_UP_LONG} / {@link Trigger#VOLUME_DOWN_LONG}：无障碍按键过滤（flagRequestFilterKeyEvents），
  *       长按 ≥ {@link #LONG_PRESS_MS} ms 触发，短按照常调音量；</li>
- *   <li>{@link Trigger#RAW_INPUT}：可选精确路径 —— root / Shizuku 执行后端在线时，由 {@code tools/kdaemon/key_daemon.sh}
- *       读 {@code getevent} 原始按键事件，写 App 私有目录的触发文件（格式见 {@code KeyTrigger}）。</li>
  * </ul>
  * 很多 ROM 把「双击电源键」给了相机快速启动，开启前请在系统设置里关掉，否则两边会抢。
  */
@@ -35,8 +33,7 @@ public final class KeyWake {
     public enum Trigger {
         POWER_DOUBLE("power_double", "双击电源键"),
         VOLUME_UP_LONG("volume_up_long", "长按音量上键"),
-        VOLUME_DOWN_LONG("volume_down_long", "长按音量下键"),
-        RAW_INPUT("raw_input", "原始按键事件（root / Shizuku，需部署 key_daemon）");
+        VOLUME_DOWN_LONG("volume_down_long", "长按音量下键");
 
         public final String key, label;
         Trigger(String key, String label) { this.key = key; this.label = label; }

@@ -151,8 +151,9 @@ public class ShizukuTierTest {
         FakeBridge b = new FakeBridge();
         ShizukuExecBackend shz = new ShizukuExecBackend(b, wl());
         String key = "input keyevent KEYCODE_HOME", other = "pm list packages";   // fix-1118：svc wifi enable 已进白名单，换一条白名单外的
-        // 没开插件、没选后端 → 原守护通道（与之前一致）
-        assertEquals(ExecTierRouter.Kind.DAEMON, ExecTierRouter.route(key, null, shz, false).kind);
+        // [mika-route D] DAEMON 档已删：没开插件、没选后端 → DENY（NO_BACKEND），不再悄悄退回守护
+        assertEquals(ExecTierRouter.Kind.DENY, ExecTierRouter.route(key, null, shz, false).kind);
+        assertEquals("NO_BACKEND", ExecTierRouter.route(key, null, shz, false).denyReason);
         // 开了插件、Shizuku 可用：白名单内 → Shizuku；白名单外 → 直接拒绝
         ExecTierRouter.Route r = ExecTierRouter.route(key, null, shz, true);
         assertEquals(ExecTierRouter.Kind.BACKEND, r.kind);
@@ -160,27 +161,21 @@ public class ShizukuTierTest {
         ExecTierRouter.Route d = ExecTierRouter.route(other, null, shz, true);
         assertEquals(ExecTierRouter.Kind.DENY, d.kind);
         assertTrue(d.denyReason, d.denyReason.startsWith("SHIZUKU_PROG_NOT_WHITELISTED"));
-        // root 优先：守护在线 / su 直连可用时不走 Shizuku
-        assertEquals(ExecTierRouter.Kind.DAEMON, ExecTierRouter.route(key, new Daemon(), shz, true).kind);
+        // 选了别的后端（非 Shizuku）→ 走那个后端，不再有 root 优先
+        assertEquals(ExecTierRouter.Kind.BACKEND, ExecTierRouter.route(key, new Daemon(), shz, true).kind);
         ExecTierRouter.Route su = ExecTierRouter.route(other, new Su(), shz, true);
         assertEquals(ExecTierRouter.Kind.BACKEND, su.kind);
         assertEquals("root_su", su.backend.id());
-        // Shizuku 不可用 → 退回原通道（不拒绝，不报错）
+        // Shizuku 不可用、没选后端 → DENY（不再退回原通道）
         b.granted = false;
-        assertEquals(ExecTierRouter.Kind.DAEMON, ExecTierRouter.route(key, null, shz, true).kind);
+        assertEquals(ExecTierRouter.Kind.DENY, ExecTierRouter.route(key, null, shz, true).kind);
         b.granted = true;
         // 旧设置里把 shizuku 选成了后端 = 视同打开插件
         assertEquals(ExecTierRouter.Kind.BACKEND, ExecTierRouter.route(key, shz, shz, false).kind);
-        assertEquals(ExecTierRouter.Kind.DAEMON, ExecTierRouter.route(key, null, null, true).kind);
+        assertEquals(ExecTierRouter.Kind.DENY, ExecTierRouter.route(key, null, null, true).kind);
     }
 
-    @Test public void tierLevels() {
-        assertEquals(RootOps.Level.ROOT, ExecTierRouter.tier(true, true));
-        assertEquals(RootOps.Level.SHELL, ExecTierRouter.tier(false, true));
-        assertEquals(RootOps.Level.SHELL, ExecTierRouter.tier(null, true));
-        assertEquals(RootOps.Level.NONE, ExecTierRouter.tier(false, false));
-        assertEquals(RootOps.Level.NONE, ExecTierRouter.tier(false, null));
-    }
+    // [mika-route D] tierLevels 已删：ExecTierRouter.tier()（RootOps.Level）随 DAEMON 档删除
 
     @Test public void grantActionsPassWhitelistForReleaseAndDebugPackages() {
         for (String pkg : new String[]{"com.onesay.assistant", "com.onesay.assistant.debug"}) {

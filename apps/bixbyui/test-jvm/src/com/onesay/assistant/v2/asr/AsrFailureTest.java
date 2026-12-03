@@ -135,7 +135,7 @@ public class AsrFailureTest {
         ConsoleStatus.Snapshot s = new ConsoleStatus.Snapshot();
         s.wakeRunning = true;
         s.micReady = true;
-        s.rootOk = true;
+        s.shizukuOk = true; // [mika-route F] rootOk 字段已删：执行通道就绪 = Shizuku 就绪
         s.llmConfigured = true;
         s.asrConfigured = true;
         s.asrKeyInvalid = false;

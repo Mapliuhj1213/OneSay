@@ -6,7 +6,6 @@ import android.content.Context;
 
 import com.onesay.assistant.v2.brief.BriefIsland;
 import com.onesay.assistant.v2.brief.BriefState;
-import com.onesay.assistant.v2.executor.ExecRequestFile;
 import com.onesay.assistant.v2.island.IslandModel;
 import com.onesay.assistant.v2.kernel.FeatureKernel;
 import com.onesay.assistant.v2.kernel.FeaturePlugin;
@@ -124,33 +123,18 @@ public class LaneABugfixTest {
         assertTrue(isl.contains("channel().cleanupBg(BriefState.ISLAND_ID)"));
     }
 
-    // ---- exec 请求文件 ----
-
-    @Test public void abandonClearsOnlyOurOwnRequest() throws Exception {
-        File d = Files.createTempDirectory("lanea-exec").toFile();
-        File req = new File(d, ".bixby_req");
-        write(req, "settings put global airplane_mode_on 1");
-        assertEquals(ExecRequestFile.Abandon.CLEARED, ExecRequestFile.abandon(req, "settings put global airplane_mode_on 1"));
-        assertEquals("清空后守护恢复也不会补跑", 0L, req.length());
-        assertEquals(ExecRequestFile.Abandon.ALREADY_TAKEN, ExecRequestFile.abandon(req, "x"));
-        write(req, "echo other");
-        assertEquals("别的请求已覆盖：不动", ExecRequestFile.Abandon.REPLACED, ExecRequestFile.abandon(req, "echo mine"));
-        assertEquals("echo other", new String(Files.readAllBytes(req.toPath()), "UTF-8"));
-        assertEquals(ExecRequestFile.Abandon.ALREADY_TAKEN, ExecRequestFile.abandon(new File(d, "nope"), "x"));
-        assertEquals(ExecRequestFile.Abandon.ERROR, ExecRequestFile.abandon(null, "x"));
-    }
+    // [mika-route D] exec 请求文件（ExecRequestFile.abandon）已删：守护 IPC 与 abandon 机制随之消失
 
     @Test public void shellExecutorCallsAbandonInBothFailureBranches() {
+        // [mika-route D] 改写：abandonRequest / IPC 锁 / 请求文件随守护 IPC 一起删 —— 失败分支不再“先收尾再报失败”，
+        //   而是直接返回拒绝（viaBackend 一次判定，无排队、无取件）。断言守护 IPC 痕迹全无 + 守护脚本不存在。
         String s = KernelWiring.src("app/src/com/onesay/assistant/v2/executor/ShellExecutor.java");
-        int pick = s.indexOf("特权执行守护未就绪\", false, true)");
-        // 2026-10-25 exec 守护 v4：比对的是本次写入的请求体（签名请求时不等于命令原文）
-        int a1 = s.indexOf("abandonRequest(req, res, body)");
-        assertTrue("1.5 s 取件超时分支先收尾再报失败", a1 > 0 && a1 < pick);
-        int to = s.indexOf("命令超时未返回");
-        assertTrue("12 s 超时（没取走）分支同样收尾", s.indexOf("abandonRequest(req, res, body)", a1 + 1) < to);
-        // [ci-1114] 开源版只随仓库带 exec 守护 v4（v2/v3 已删），过期丢弃改在 v4 里查
-        String d = KernelWiring.src("tools/kdaemon/exec_daemon.v4.sh");
-        assertTrue(d.contains("STALE_S=${BIXBY_EXEC_STALE_S:-3}") && d.contains("stale \"$proc\"") && d.contains("STALE dropped"));
+        assertFalse(s.contains("abandonRequest"));
+        assertFalse(s.contains("IPC_LOCK"));
+        assertFalse(s.contains("runLocked"));
+        assertFalse(s.contains("ExecProtocol.RC_DENIED"));   // 历史注释里提及原 describeDeny 不算
+        assertFalse(s.contains("ExecRequestFile"));
+        assertFalse(new File("tools/kdaemon/exec_daemon.v4.sh").exists());
     }
 
     @Test public void wakeServiceNotificationTitleCarriesVariant() {

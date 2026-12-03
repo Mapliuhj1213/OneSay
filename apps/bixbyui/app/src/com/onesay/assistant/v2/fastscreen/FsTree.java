@@ -21,6 +21,15 @@ public final class FsTree {
             /** ★ mika-plug：显示的是提示语（isShowingHintText，API 26）/ 列表容器（collectionInfo 或 *ListView/RecyclerView/GridView）。 */
             F_HINT_SHOWING = 4096, F_LIST = 8192;
 
+    /** ★ exec-chain P9/B2：可输入 = isEditable，或动作表里有 ACTION_SET_TEXT（0x200000；Mika 的口径，不只看 isEditable）。
+     * 纯函数，JVM 可测；动作表由两处 walk（HelperMain / A11yBackend）从 AccessibilityNodeInfo.getActionList() 转出来。 */
+    public static boolean canSetText(boolean editable, List<Integer> actionIds) {
+        if (editable) return true;
+        if (actionIds == null) return false;
+        for (Integer id : actionIds) if (id != null && id.intValue() == 0x200000) return true;
+        return false;
+    }
+
     public static final class Node {
         public int parent = -1;
         public int childIdx;

@@ -41,8 +41,9 @@ public class FsProtocolTest {
         StringBuilder big = new StringBuilder();
         for (int i = 0; i < 2001; i++) big.append('x');
         assertEquals("TEXT_TOO_LONG", FsProtocol.validate(new String[]{"settext", "1", "1", big.toString()}));
-        assertNull(FsProtocol.validate(new String[]{"backwatch", "0", "0", "1", "1", "2", "2", "3", "3"}));
-        assertEquals("ARGC", FsProtocol.validate(new String[]{"backwatch", "0"}));
+        // [mika-route D] backwatch / backs / backwatchoff 已删（读 /dev/input 是 root 专属）：未知操作直接拒
+        assertTrue(FsProtocol.validate(new String[]{"backwatch", "0", "0", "1", "1", "2", "2", "3", "3"}).startsWith("OP_NOT_ALLOWED"));
+        assertTrue(FsProtocol.validate(new String[]{"backs"}).startsWith("OP_NOT_ALLOWED"));
         assertNull(FsProtocol.validate(new String[]{"idle", "300", "3000"}));
         assertNotNull(FsProtocol.validate(new String[]{"shot", "99"}));
     }
@@ -79,7 +80,7 @@ public class FsProtocolTest {
 
     @Test public void socketAndProcessNamesPerPackage() {
         assertEquals("bixbyui_fs.com.onesay.assistant.debug", FsProtocol.socketName("com.onesay.assistant.debug"));
-        assertEquals("bixbyui_fs:com.onesay.assistant.debug", FsProtocol.niceName("com.onesay.assistant.debug"));
+        // [mika-route D] niceName（root 进程名 bixbyui_fs:）已删
         assertNotEquals(FsProtocol.socketName("com.onesay.assistant"), FsProtocol.socketName("com.onesay.assistant.debug"));
     }
 

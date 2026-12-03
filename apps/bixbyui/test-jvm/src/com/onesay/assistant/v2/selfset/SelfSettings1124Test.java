@@ -221,22 +221,6 @@ public class SelfSettings1124Test {
 
     // ------------------------------------------------------------------ 诊断回答
 
-    @Test public void wakeWordWhyExplainsWhatIsMissingAndWhere() {
-        st.values.put("entry.wake_word", Boolean.TRUE);
-        st.needs.put(SelfCatalog.N_MIC, Tri.NO);
-        st.needs.put(SelfCatalog.N_WAKE_WORDS, Tri.NO);
-        Invocation inv = route("唤醒词为什么用不了");
-        assertNotNull(inv);
-        assertEquals("ask.reply", inv.sign);
-        String t = text(inv);
-        assertTrue(t, t.contains("麦克风权限"));
-        assertTrue(t, t.contains("应用信息"));
-        assertTrue(t, t.contains("我的唤醒词"));
-        java.util.List<SelfSettingsEngine.Chip> chips = SelfSettingsHooks.lastChips();
-        assertTrue(chips.toString(), chips.size() >= 2);
-        for (SelfSettingsEngine.Chip c : chips) assertEquals(SelfSettingsEngine.Chip.Kind.OPEN, c.kind);
-    }
-
     @Test public void offItemWhyOffersTurnOn() {
         Invocation inv = route("为什么按键唤醒没反应");
         assertNotNull(inv);
@@ -244,15 +228,6 @@ public class SelfSettings1124Test {
         java.util.List<SelfSettingsEngine.Chip> chips = SelfSettingsHooks.lastChips();
         assertEquals(SelfSettingsEngine.Chip.Kind.SET, chips.get(0).kind);
         assertEquals("帮我打开", chips.get(0).label);
-    }
-
-    @Test public void deviceCannotDoItSaysSo() {
-        st.values.put("entry.wake_word", Boolean.TRUE);
-        st.needs.put(SelfCatalog.N_ARM64, Tri.NO);
-        Invocation inv = route("唤醒词为什么用不了");
-        assertTrue(text(inv), text(inv).contains("补不上"));
-        st.values.put("entry.wake_word", Boolean.FALSE);
-        assertEquals(SelfSettingsEngine.Plan.BLOCKED, SelfSettingsEngine.plan(SelfSettingsEngine.row(st, SelfCatalog.get("entry.wake_word")), Boolean.TRUE));
     }
 
     @Test public void pausedAssistantIsMentioned() {

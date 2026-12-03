@@ -47,14 +47,11 @@ public final class QuickNoteThumbs {
         File raw = new File(scratch, "qn_raw.png");
         String p = raw.getAbsolutePath();
         try {
-            // 2026-10-25 exec 守护 v4：App 先建好空文件（替代原来的 rm -f），root 单条 screencap 原地写；
-            //   读不了才退回属主修正（复合脚本，v4 下需 allow_raw）。见 PrivateScratch.prepare / needsFixup。
-            // ★ r2/fast-screen：先走常驻读屏助手（JPEG q90，约 0.1 s）；不可用才走 root screencap -p（约 1–2 s）
+            // ★ r2/fast-screen：只走常驻读屏助手（JPEG q90，约 0.1 s）
+            // [mika-route D] root screencap -p 回退已删：助手截不到就没缩略图
             if (!com.onesay.assistant.v2.fastscreen.FsCapture.jpegTo(app, raw, 90, 0)) {
-                ShellExecutor sh = new ShellExecutor(app);
-                PrivateScratch.prepare(raw);
-                sh.execute(captureCmd(p));
-                if (PrivateScratch.needsFixup(raw)) sh.execute(PrivateScratch.fixupCmd(p, scratch.getAbsolutePath()));
+                Log.w(TAG, "[QUICKNOTE] 缩略图：读屏助手不可用");
+                return null;
             }
             if (!raw.exists() || raw.length() == 0) {
                 Log.w(TAG, "[QUICKNOTE] 缩略图：screencap 没出文件");

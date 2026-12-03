@@ -224,14 +224,12 @@ public class Misc1123PhoneTest {
 
     // ------------------------------------------------------------------ ④ 配对提示
 
-    @Test public void vyrsePairHintsSayWhichPc() throws Exception {
+    @Test public void vyrsePairingRemovedPcLinkNamesPc() throws Exception {
+        // [mika-route A] Vyrse 配对整组已删：配对提示不再由 Vyrse 出，PcLink 页按配对到的电脑名说清是哪台。
         String[] files = {"app/src/com/onesay/assistant/plug/vyrse/core/VyrsePairing.java",
                 "app/src/com/onesay/assistant/v2/vyrse/VyrseLinkService.java", "app/src/com/onesay/assistant/v2/vyrse/VyrseUi.java"};
-        for (String f : files) {
-            String s = new String(Files.readAllBytes(Paths.get(f)), StandardCharsets.UTF_8);
-            assertFalse(f + " 不再笼统说「在电脑上重新点」", s.contains("在电脑上重新点「Pair a phone」"));
-        }
-        String ui = new String(Files.readAllBytes(Paths.get(files[2])), StandardCharsets.UTF_8);
-        assertTrue(ui.contains("在 VYRSE 电脑端重新点配对按钮「Pair a phone」"));
+        for (String f : files) assertFalse(f + " 已删", Files.exists(Paths.get(f)));
+        String ui = new String(Files.readAllBytes(Paths.get("app/src/com/onesay/assistant/v2/pclink/PcLinkUi.java")), StandardCharsets.UTF_8);
+        assertTrue("PcLink 已配对行带电脑名", ui.contains("PcLink.pcName(c)"));
     }
 }

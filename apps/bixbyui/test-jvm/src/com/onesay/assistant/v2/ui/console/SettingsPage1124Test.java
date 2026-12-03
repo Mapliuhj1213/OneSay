@@ -45,11 +45,11 @@ public class SettingsPage1124Test {
     @Test public void entrySubLinesArePlain() {
         List<SelfCatalog.Need> miss = new ArrayList<SelfCatalog.Need>();
         miss.add(SelfCatalog.need(SelfCatalog.N_MIC));
-        miss.add(SelfCatalog.need(SelfCatalog.N_ARM64));
+        miss.add(SelfCatalog.need(SelfCatalog.N_A11Y));
         String[] outs = {
-                EntryRows.sub("entry.wake_word", "喊名字叫出 OneSay", true, miss, true),
-                EntryRows.sub("entry.wake_word", "喊名字叫出 OneSay", true, miss.subList(0, 1), false),
-                EntryRows.sub("entry.wake_word", "喊名字叫出 OneSay", false, miss.subList(0, 1), false),
+                EntryRows.sub("entry.key_wake", "双击电源键叫出 OneSay", true, miss, true),
+                EntryRows.sub("entry.key_wake", "双击电源键叫出 OneSay", true, miss.subList(0, 1), false),
+                EntryRows.sub("entry.key_wake", "双击电源键叫出 OneSay", false, miss.subList(0, 1), false),
                 EntryRows.sub("entry.assistant", "长按电源键", true, new ArrayList<SelfCatalog.Need>(), false),
         };
         for (String s : outs) {

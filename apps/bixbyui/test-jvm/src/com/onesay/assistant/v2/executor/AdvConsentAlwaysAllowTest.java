@@ -20,7 +20,7 @@ import static org.junit.Assert.*;
  * 能力 × 用户动作序列（不点 / 带契约写入 / 只按签名写入 / 写入后撤销 / 撤销后再写入 / 重复写入后撤销一次）× 污点。断言（ConsentPolicy 注释）：
  * <ul>
  *   <li>红卡名单（恢复出厂、飞行模式、打电话）、通信类、对外发送（PUBLIC_COMMS）、远程 MCP 工具：不接受「始终允许」，卡上也不给这个键；</li>
- *   <li>按签名的旧写入口对通信类拒收；其余不可逆的即使残留在清单里，门禁也不放行；</li>
+ *   <li>按签名的旧写入口对通信类、红卡（删除类接口）拒收；其余不可逆的即使残留在清单里，门禁也不放行；</li>
  *   <li>「始终允许」只对可信来源生效：读过外部内容（污点）时照样要确认；</li>
  *   <li>撤销立即生效，清单按名字排序、不重复。</li>
  * </ul>
@@ -85,8 +85,11 @@ public class AdvConsentAlwaysAllowTest {
         boolean comms = CommsRisk.isComms(sign);
         boolean accepts = ConsentPolicy.acceptsAlwaysAllow(cap);
         // 规则本身（与动作无关）
+        // ★ P1-3：红卡（删除类接口）也不接受「始终允许」
+        boolean deleteKind = com.onesay.assistant.v2.capability.InterfaceKind.of(cap)
+                == com.onesay.assistant.v2.capability.InterfaceKind.Kind.DELETE;
         boolean expectAccepts = !(sign.equals("sys.wipe") || sign.equals("connectivity.airplane.on") || sign.equals("phone.call")
-                || comms || cap.sideEffect == SideEffect.PUBLIC_COMMS || ConsentPolicy.isRemoteConnTool(cap));
+                || comms || cap.sideEffect == SideEffect.PUBLIC_COMMS || ConsentPolicy.isRemoteConnTool(cap) || deleteKind);
         assertEquals("acceptsAlwaysAllow " + sign, expectAccepts, accepts);
         boolean remote = sign.startsWith("conn.") && !sign.startsWith("conn.google.") && !sign.startsWith("conn.mail.") && !sign.startsWith("conn.tavily.");
         assertEquals("远程 MCP 判定 " + sign, remote, ConsentPolicy.isRemoteConnTool(cap));
@@ -102,7 +105,8 @@ public class AdvConsentAlwaysAllowTest {
                 if (accepts) listed = true;
             } else if (op.equals("allowSign")) {
                 ConsentPolicy.allowAlways(sign);
-                if (!comms) listed = true;
+                // ★ P1-3：按签名写也拒收红卡（注册表 / 签名标记能判出来的）
+                if (!comms && ConsentPolicy.tierOf(cap, false) != ConsentPolicy.TIER_RED) listed = true;
             } else if (op.equals("revoke")) {
                 ConsentPolicy.revoke(sign);
                 listed = false;

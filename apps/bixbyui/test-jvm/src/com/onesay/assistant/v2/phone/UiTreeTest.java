@@ -144,4 +144,76 @@ public class UiTreeTest {
         assertTrue(u.render(50).contains("输入法已弹出"));
         assertEquals(5, u.els.size());
     }
+
+    // ------------------------------------------------------------------ ★ exec-chain P1：期望检查
+
+    /** 三星计算器一屏：显示字段 + 实时结果 + 数字键（按键标签本身就是 2/5/0）。 */
+    static UiTree calc(String display, String result) {
+        FakeScreens.B b = FakeScreens.screen("com.sec.android.app.popupcalculator", "Calculator");
+        FsTree.Node d = new FsTree.Node();
+        d.parent = 0;
+        d.cls = "android.widget.EditText";
+        d.text = display;
+        d.desc = "计算器输入字段";
+        d.rid = "com.sec.android.app.popupcalculator:id/txtCalc";
+        d.l = 0; d.t = 0; d.r = 1080; d.b = 571;
+        d.flags = FakeScreens.C | FsTree.F_EDIT | FsTree.F_FOCUSABLE;
+        b.t.nodes.add(d);
+        FsTree.Node r = new FsTree.Node();
+        r.parent = 0;
+        r.cls = "android.widget.TextView";
+        r.text = result;
+        r.rid = "com.sec.android.app.popupcalculator:id/txtCalc_RealTimeResult";
+        r.l = 0; r.t = 571; r.r = 1080; r.b = 762;
+        r.flags = FsTree.F_ENABLED | FsTree.F_VISIBLE;
+        b.t.nodes.add(r);
+        String[][] keys = {{"2", "bt_02"}, {"5", "bt_05"}, {"0", "bt_00"}, {"+", "bt_add"}, {"=", "bt_equal"}};
+        for (String[] k : keys) b.button(k[0], "com.sec.android.app.popupcalculator:id/" + k[1]);
+        return b.ui(new UiTree.Ids());
+    }
+
+    @Test public void expectDigitSeenWhenDisplayChanges() {
+        // T2：按 2 之前显示空，按完显示 "2"——期望 "2" 必须判出（以前撞按键标签恒 false）
+        UiTree before = calc("", "");
+        UiTree after2 = calc("2", "");
+        assertTrue(after2.hasNewText("2", before));
+        assertTrue(after2.hasText("2"));
+        // 按 +、3：显示 2+、2+3 同样判出
+        assertTrue(calc("2+", "").hasNewText("2+", after2));
+        assertTrue(calc("2+3", "5").hasNewText("2+3", calc("2+", "")));
+        // 按 =：显示 5（实时结果本来就是 5，但显示字段是新变出来的）
+        assertTrue(calc("5", "").hasNewText("5", calc("2+3", "5")));
+    }
+
+    @Test public void expectZeroAfterClearStillFails() {
+        // 按 C 后显示空：期望 "0" 判不出是对的（没有元素新含 "0"）；批处理不断（P4）才是出路
+        UiTree before = calc("2", "");
+        UiTree afterC = calc("", "");
+        assertFalse(afterC.hasNewText("0", before));
+        assertFalse(afterC.hasText("0") && afterC.hasNewText("0", before));
+    }
+
+    @Test public void expectMatchesNodeTextAndDescNotOnlyLabel() {
+        UiTree u = calc("", "");
+        // 显示字段的标签是提示语，内容描述里有字：期望按描述也能判出
+        assertTrue(u.hasText("计算器输入字段"));
+        // 空白不敏感：模型写 "1 +"，标签是 "1+"
+        assertTrue(calc("1+", "").hasText("1 +"));
+        assertTrue(calc("1+", "").hasNewText("1 +", calc("1", "")));
+    }
+
+    @Test public void settingsTileSplitsTitleAndSummary() {
+        // T4：第一行 tile 标题「电池」、摘要「Wi-Fi， 蓝牙， 流量监控， 飞行模式」
+        UiTree u = FakeScreens.screen("com.android.settings", "Settings")
+                .row("电池", "Wi-Fi， 蓝牙， 流量监控， 飞行模式").ui(new UiTree.Ids());
+        assertEquals(1, u.els.size());
+        UiTree.El tile = u.els.get(0);
+        assertEquals("电池", tile.title);
+        assertEquals("Wi-Fi， 蓝牙， 流量监控， 飞行模式", tile.summary);
+        assertEquals("电池（摘要：Wi-Fi， 蓝牙， 流量监控， 飞行模式）", UiTree.displayLabel(tile));
+        assertTrue("渲染要标明哪段是摘要", u.render(5).contains("（摘要：Wi-Fi"));
+        assertTrue("标题匹配", u.hasTitleText("电池"));
+        assertFalse("摘要里提到 Wi-Fi 不算标题匹配", u.hasTitleText("Wi-Fi"));
+        assertTrue("弱匹配仍找得到摘要词", u.hasText("Wi-Fi"));
+    }
 }

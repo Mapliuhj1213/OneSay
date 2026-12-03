@@ -6,11 +6,11 @@ import android.os.Build;
 import android.util.Log;
 
 /**
- * root 省电白名单的 Android 胶水（lane-a 第 7 项）：debug 包启动时自动加（默认开），控制台一键还原。
+ * 省电白名单的 Android 胶水（lane-a 第 7 项）。
  *
- * <p>只在 debug 变体生效：{@code com.onesay.assistant.v2.BuildVariant.IS_DEBUG} 是编译期常量，release 包里 {@link #ensure} / {@link #apply}
- * 直接返回，不探测、不执行任何 root 命令。原状态存 SharedPreferences {@code power_wl.original}；还原成功后清掉记录并关掉自动开关
- * （否则下次启动又会加回去）。
+ * <p>[mika-route D] root 执行（dumpsys deviceidle 白名单 + appops）已删：加白名单 / 还原改走系统设置页，
+ * 由用户自己点。本文件只留偏好记录（原状态、自动开关）与提示文案，{@link #ensure} 不再自动加。
+ * 只在 debug 变体生效：{@code com.onesay.assistant.v2.BuildVariant.IS_DEBUG} 是编译期常量。
  */
 public final class PowerWhitelistHooks {
 
@@ -20,21 +20,6 @@ public final class PowerWhitelistHooks {
     static final String PREFS = "power_wl";
     static final String K_AUTO = "auto";
     static final String K_ORIGINAL = "original";
-
-    /** 测试注入：root 执行，返回输出（null = 守护没起来 / 超时 / 失败）。 */
-    interface Root {
-        String exec(Context ctx, java.util.List<com.onesay.assistant.v2.executor.ShellScript.Step> steps);
-    }
-
-    static Root sRoot = new Root() {
-        @Override public String exec(Context ctx, java.util.List<com.onesay.assistant.v2.executor.ShellScript.Step> steps) {
-            // 2026-10-25 exec 守护 v4：拆成单条命令依次执行（ShellScript），不再发复合脚本
-            com.onesay.assistant.v2.executor.ShellExecutor.ShellResponse r =
-                    com.onesay.assistant.v2.executor.ShellScript.exec(new com.onesay.assistant.v2.executor.ShellExecutor(ctx), steps);
-            if (r == null || r.isDown || r.isTimeout || r.rc != 0) return null;
-            return r.output == null ? "" : r.output;
-        }
-    };
 
     static SharedPreferences sp(Context ctx) {
         return ctx.getApplicationContext().getSharedPreferences(PREFS, Context.MODE_PRIVATE);
@@ -48,41 +33,22 @@ public final class PowerWhitelistHooks {
         return sp(ctx).getBoolean(K_AUTO, true);
     }
 
-    /** 服务启动时调（后台线程）：debug + 自动开 + 还没加过 → 探测原状态 → 存 → 加白名单。 */
+    /** 服务启动时调。[mika-route D] 不再自动加白名单（无 root 执行）：直接返回，用户在控制台按提示手动去设置。 */
     public static void ensure(final Context ctx) {
-        if (!com.onesay.assistant.v2.BuildVariant.IS_DEBUG) return;
-        final Context app = ctx.getApplicationContext();
-        // 唤醒修复（11-08 真机 ANR traces）：读 prefs 也挪进后台线程 —— 服务 onCreate 在主线程调本方法，
-        //   重装后 prefs 首次加载慢，主线程卡在 SharedPreferencesImpl.awaitLoadedLocked，排在后面的 WakeService 赶不上前台时限。
-        com.onesay.assistant.v2.util.Threads.start("power-wl", new Runnable() {
-            @Override public void run() {
-                if (!PowerWhitelist.shouldAutoApply(true, autoOn(app), sp(app).getString(K_ORIGINAL, ""))) return;
-                Log.i(TAG, "[POWER-WL] " + apply(app));
-            }
-        });
+        Log.i(TAG, "[POWER-WL] 自动加白名单已停用（Mika 路线无 root），请用户手动去系统设置");
     }
 
-    /** 加白名单（控制台「加入」也走这里）。返回给人看的一句话。 */
+    /** 加白名单（控制台「加入」也走这里）。返回给人看的一句话。[mika-route D] 不再执行：只给去系统设置的提示。 */
     public static synchronized String apply(Context ctx) {
         if (!com.onesay.assistant.v2.BuildVariant.IS_DEBUG) return "release 包不改省电白名单（只在 debug 包生效）";
         Context app = ctx.getApplicationContext();
-        String pkg = app.getPackageName();
-        int sdk = Build.VERSION.SDK_INT;
         String saved = sp(app).getString(K_ORIGINAL, "");
         PowerWhitelist.Original o = PowerWhitelist.Original.fromJson(saved);
-        if (o == null) {
-            String out = sRoot.exec(app, PowerWhitelist.probeSteps(pkg, sdk));
-            o = PowerWhitelist.parse(out, pkg, sdk, System.currentTimeMillis());
-            if (o == null) return "读不到当前状态（root 守护没就绪？），没有改动";
-            // 先存原状态再改：改到一半被杀也能还原
-            sp(app).edit().putString(K_ORIGINAL, o.toJson()).putBoolean(K_AUTO, true).commit();
-        }
-        java.util.List<com.onesay.assistant.v2.executor.ShellScript.Step> steps = PowerWhitelist.applySteps(o);
-        if (steps.isEmpty()) return "已经在省电白名单里，没有改动（原状态已记录）";
-        return sRoot.exec(app, steps) != null ? "已加入省电白名单（Doze + 后台运行），原状态已记录" : "加入失败（root 命令没执行成功）";
+        if (o != null && PowerWhitelist.applySteps(o).isEmpty()) return "已经在省电白名单里，没有改动（原状态已记录）";
+        return "Mika 路线不再自动加白名单：到系统设置 › 电池优化里把 OneSay 设为「不进行电池优化」";
     }
 
-    /** 一键还原：按记录的原状态撤销；成功后清记录并关自动。 */
+    /** 一键还原：按记录的原状态撤销。[mika-route D] 不再执行：只给手动还原的提示，记录保留。 */
     public static synchronized String restore(Context ctx) {
         Context app = ctx.getApplicationContext();
         PowerWhitelist.Original o = PowerWhitelist.Original.fromJson(sp(app).getString(K_ORIGINAL, ""));
@@ -91,9 +57,6 @@ public final class PowerWhitelistHooks {
             return "没有改动记录，不需要还原（已关闭自动加入）";
         }
         if (!o.pkg.equals(app.getPackageName())) return "记录的包名不对，没有还原";
-        java.util.List<com.onesay.assistant.v2.executor.ShellScript.Step> steps = PowerWhitelist.restoreSteps(o);
-        if (!steps.isEmpty() && sRoot.exec(app, steps) == null) return "还原失败（root 命令没执行成功），记录保留，可以再试";
-        sp(app).edit().remove(K_ORIGINAL).putBoolean(K_AUTO, false).commit();
-        return "已还原到加入前的状态（已关闭自动加入）";
+        return "Mika 路线不再自动还原：到系统设置 › 电池优化里把 OneSay 改回原来的设置（记录保留）";
     }
 }

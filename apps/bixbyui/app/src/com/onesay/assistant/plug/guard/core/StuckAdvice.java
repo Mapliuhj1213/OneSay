@@ -58,6 +58,9 @@ public final class StuckAdvice {
         else if ("no_progress".equals(v.code)) why = "操作多次后画面一直没有变化";
         else if ("read_loop".equals(v.code)) why = "页面没有变化，反复读也读不出要找的内容";
         else if ("too_many_failures".equals(v.code)) why = "操作连续失败";
+        else if ("state_cycle".equals(v.code)) why = "一直在同样的几个界面状态之间兜圈";
+        else if ("same_state".equals(v.code)) why = "多次回到界面的同一个状态，没到过新地方";
+        else if ("no_new_state".equals(v.code)) why = "连续多个动作都没到过新的界面状态";
         else why = "触发了操作保护";
         return "已安全停止（" + v.code + "）：" + why + "。";
     }

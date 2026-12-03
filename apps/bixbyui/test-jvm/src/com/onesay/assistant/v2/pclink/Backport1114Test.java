@@ -96,15 +96,11 @@ public class Backport1114Test {
             assertNotEquals(c, LinkPolicy.Cat.SELF_GRANT, LinkPolicy.classifyShell(LinkPolicy.Target.PHONE, c));
     }
 
-    /** 端到端：cmd package grant 从电脑发到手机，只生成脚本，不执行；正常的 cmd package list 照常执行。 */
+    /** [mika-route E] 端到端那半条（sys_exec 入口）已删：只守 classifyShell + decide()。cmd package grant 只生成脚本，不执行；cmd package list 不是授权类。 */
     @Test public void cmdPackageGrantOnlyScriptEndToEnd() {
-        AdvOddWritingTest.Rx rx = new AdvOddWritingTest.Rx();
-        PcLanClient.Result r = AdvOddWritingTest.exec(rx, "cmd package grant com.x android.permission.CAMERA");
-        assertTrue("没有执行：" + rx.ran, rx.ran.isEmpty());
-        assertFalse("不是执行结果：" + r.text, "ran".equals(r.text));
-        AdvOddWritingTest.Rx rx2 = new AdvOddWritingTest.Rx();
-        AdvOddWritingTest.exec(rx2, "cmd package list packages");
-        assertEquals(Arrays.asList("cmd package list packages"), rx2.ran);
+        assertEquals(LinkPolicy.Cat.SELF_GRANT, LinkPolicy.classifyShell(LinkPolicy.Target.PHONE, "cmd package grant com.x android.permission.CAMERA"));
+        assertEquals(LinkPolicy.Verdict.SCRIPT, LinkPolicy.decide(LinkPolicy.Target.PHONE, LinkPolicy.Mode.DEFAULT, LinkPolicy.Cat.SELF_GRANT, new LinkPolicy.Facts()).verdict);
+        assertNotEquals(LinkPolicy.Cat.SELF_GRANT, LinkPolicy.classifyShell(LinkPolicy.Target.PHONE, "cmd package list packages"));
     }
 
     @Test public void mediaCheckUrlRejectsInvisible() {

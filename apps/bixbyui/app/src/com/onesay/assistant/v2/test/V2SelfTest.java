@@ -1354,7 +1354,7 @@ public class V2SelfTest {
             }
         }
 
-        // 12.7 OneSay 开源版：不再内置唤醒词表（用户在设置里自定义，见 WakeWords / WakeWordsTest），本项跳过
+        // 12.7 [mika-route C] 本地唤醒词已下线，本项跳过
         log(cb, "  - 内置唤醒词表已移除（开源版默认关、用户自定义），跳过 12.7");
 
         if (fixAllPass) {

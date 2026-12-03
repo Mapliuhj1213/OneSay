@@ -67,13 +67,12 @@ public class R2ReleaseLogPrivacyTest {
     }
 
     @Test public void voiceprintAudioDumpIsDebugOnly() throws Exception {
+        // [mika-route C] 声纹诊断落盘（dumpVpDiagnostic / setDiagnoseVp / VP-DIAG）已随声纹下线删除：本机不再落盘任何用户音频。
         String w = src("wake/WakeService");
-        assertTrue(Pattern.compile("private void dumpVpDiagnostic\\(short\\[\\] pcm, String kw\\) \\{\\s*\\n\\s*if \\(!com\\.onesay\\.assistant\\.v2\\.BuildVariant\\.IS_DEBUG\\) return;").matcher(w).find());
-        assertTrue(Pattern.compile("public void setDiagnoseVp\\(boolean on\\) \\{\\s*\\n\\s*if \\(!com\\.onesay\\.assistant\\.v2\\.BuildVariant\\.IS_DEBUG\\) return;").matcher(w).find());
-        assertTrue(w.contains("if (com.onesay.assistant.v2.BuildVariant.IS_DEBUG && mDiagnoseVp) {"));
-        // 只有这一处写 wav
-        int n = 0, i = -1;
-        while ((i = w.indexOf("writeWav16kMono(", i + 1)) >= 0) n++;
-        assertEquals("定义 + 一处调用", 2, n);
+        assertFalse(w.contains("dumpVpDiagnostic"));
+        assertFalse(w.contains("setDiagnoseVp"));
+        assertFalse(w.contains("mDiagnoseVp"));
+        assertFalse(w.contains("VP-DIAG"));
+        assertFalse(w.contains("writeWav16kMono"));
     }
 }

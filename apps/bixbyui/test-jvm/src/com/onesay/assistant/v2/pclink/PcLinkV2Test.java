@@ -237,11 +237,12 @@ public class PcLinkV2Test {
         assertEquals(8, PcRxPolicy.CMDS.length);
     }
 
-    /** [第二轮] 加回来的 8 项：开源版总开关仍默认关，这 8 项也都默认关；控制台里全部 16 项各一个开关。 */
+    /** [第二轮] 加回来的 8 项：开源版总开关仍默认关，这 8 项也都默认关；控制台里全部 16 项各一个开关。
+     * [mika-route E] 跑脚本 / 系统命令两项已删：EXTRA 剩 6 项，ALL 剩 19 项（8 + 1 + 6 + 3 + 1 白名单同步）。 */
     @Test public void ossExtraDefaultsOff() {
         assertFalse(PcRxPolicy.MASTER_DEFAULT);
-        assertEquals(8, PcRxPolicy.EXTRA.length);
-        assertEquals(20, PcRxPolicy.ALL.length); // [phone-tools-1118] + 按目标操作；[overnight-1119] + 收电脑发来的文件 / 运行快捷指令；[rel-1123-b] + 看已装 App
+        assertEquals(6, PcRxPolicy.EXTRA.length);
+        assertEquals(19, PcRxPolicy.ALL.length); // [phone-tools-1118] + 按目标操作；[overnight-1119] + 收电脑发来的文件 / 运行快捷指令；[rel-1123-b] + 看已装 App
         for (String c : PcRxPolicy.EXTRA) {
             assertTrue(c, PcRxPolicy.known(c) && PcRxPolicy.extra(c));
             assertFalse("开源版默认关：" + c, PcRxPolicy.defaultOn(c));

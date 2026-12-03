@@ -5,7 +5,7 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
-import com.onesay.assistant.v2.executor.ExecProtocol;
+import com.onesay.assistant.v2.executor.ShellExecutor;
 import com.onesay.assistant.v2.executor.backend.ShellBackend;
 import com.onesay.assistant.v2.platform.ShizukuCompat;
 
@@ -88,13 +88,13 @@ public class Fix1118ShizukuWhitelistTest {
     }
 
     @Test public void denyTextsNameShizukuNotRootAndReadsAreReads() {
-        String d = ExecProtocol.describeDeny("SHIZUKU_PROG_NOT_WHITELISTED(pm)");
+        String d = ShellExecutor.describeDeny("SHIZUKU_PROG_NOT_WHITELISTED(pm)");
         assertFalse(d, d.contains("root"));
         assertTrue(d, d.contains("Shizuku"));
         String m = ShellBackend.userDenyMessage(null, "SHIZUKU_SVC_ARGS");
         assertFalse(m, m.contains("守护") || m.contains("root"));
         assertFalse(m, m.contains("Shizuku") || m.contains("SHIZUKU_"));   // ★ 1123d：用户看到的话不带服务商名和内部码
-        // 原守护拒绝文本不变
-        assertTrue(ExecProtocol.describeDeny("CMD_NOT_ALLOWED").startsWith("root 守护拒绝执行"));
+        // [mika-route D] describeDeny 从 ExecProtocol 移到 ShellExecutor，文案不再提 root 守护
+        assertTrue(ShellExecutor.describeDeny("CMD_NOT_ALLOWED").startsWith("执行被拒绝"));
     }
 }

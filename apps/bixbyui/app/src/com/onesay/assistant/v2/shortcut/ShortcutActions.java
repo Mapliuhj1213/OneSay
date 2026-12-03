@@ -184,8 +184,8 @@ public final class ShortcutActions {
     }
 
     static final FeatureSpec ROOT_SPEC = FeatureSpec.status("shortcut.privileged", "快捷指令：系统开关等上机版动作", FeatureRegistry.G_EXEC,
-            FeatureSpec.Status.SHIPPED, new DeviceCap[]{DeviceCap.ROOT, DeviceCap.EXEC_DAEMON}, DeviceCap.ROOT.alternative,
-            "勿扰 / 音量 / 亮度经 root 执行守护");
+            FeatureSpec.Status.SHIPPED, new DeviceCap[]{DeviceCap.SHIZUKU}, DeviceCap.SHIZUKU.alternative,
+            "勿扰 / 音量 / 亮度经 Shizuku 白名单");
 
     /**
      * 这一步在这台设备上为什么不能用；能用返回 null。

@@ -7,8 +7,6 @@ import android.os.Build;
 import android.provider.ContactsContract;
 import android.util.Log;
 
-import com.onesay.assistant.v2.executor.ShellExecutor;
-import com.onesay.assistant.v2.executor.UnifiedExecutor;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -46,8 +44,9 @@ public final class ContactSource implements ContactMatcher.Directory {
         String via = "resolver";
         if (granted()) l = viaResolver(terms);
         if (l == null) {
-            via = "root";
-            l = viaRoot(terms);
+            // [mika-route D] root content query 回退已删：没权限读通讯录就返回空
+            via = "none";
+            l = new ArrayList<ContactMatcher.Contact>();
         }
         Log.i(TAG, "[CONTACTS] 预筛 via=" + via + " 词数=" + terms.size() + " → " + (l == null ? "失败" : l.size() + " 条")
                 + " cost=" + (System.currentTimeMillis() - t0) + "ms");
@@ -92,18 +91,4 @@ public final class ContactSource implements ContactMatcher.Directory {
         }
     }
 
-    private List<ContactMatcher.Contact> viaRoot(List<String> terms) {
-        String where = ContactMatcher.likeWhere(terms);
-        if (where == null) return new ArrayList<ContactMatcher.Contact>();
-        try {
-            ShellExecutor sh = UnifiedExecutor.getInstance(mApp).getShellExecutor();
-            ShellExecutor.ShellResponse r = sh.execute("content query --uri content://com.android.contacts/data/phones"
-                    + " --projection display_name:data1 --where \"" + where + "\"");
-            if (r == null || r.isDown || r.isTimeout) return null;
-            return ContactMatcher.parseContentQuery(r.output);
-        } catch (Throwable t) {
-            Log.w(TAG, "[CONTACTS] root 查询失败: " + t.getClass().getSimpleName());
-            return null;
-        }
-    }
 }

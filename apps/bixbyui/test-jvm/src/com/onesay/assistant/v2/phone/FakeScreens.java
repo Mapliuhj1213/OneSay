@@ -123,7 +123,7 @@ final class FakeScreens {
     }
 
     /** 状态机式假手机：点某个名字 → 跳到某屏。 */
-    static final class Phone implements PhoneAgent.Driver {
+    static final class Phone implements PhoneAgent.Driver, PhoneAgent.SettingsOpener {
         final Map<String, B> screens = new HashMap<String, B>();
         final Map<String, String> taps = new HashMap<String, String>();
         String cur;
@@ -131,6 +131,14 @@ final class FakeScreens {
         final List<String> log = new ArrayList<String>();
         String typed;
         int observes;
+
+        /** ★ exec-chain P5：settings 直跳（假实现：记日志，按 "*|settings:页名" 跳屏）。 */
+        @Override public boolean openSettings(String page) {
+            log.add("settings " + page);
+            String to = taps.get("*|settings:" + page);
+            if (to != null) cur = to;
+            return true;
+        }
 
         Phone add(String name, B b) {
             screens.put(name, b);

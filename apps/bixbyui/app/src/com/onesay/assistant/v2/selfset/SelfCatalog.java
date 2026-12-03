@@ -133,7 +133,7 @@ public final class SelfCatalog {
 
     public static final String N_MIC = "perm.mic", N_OVERLAY = "perm.overlay", N_A11Y = "perm.a11y", N_NOTIF_LISTENER = "perm.notif_listener",
             N_POST_NOTIF = "perm.post_notif", N_BATTERY = "perm.battery", N_ASSIST = "role.assistant", N_EXACT_ALARM = "perm.exact_alarm",
-            N_ARM64 = "dev.arm64", N_WAKE_MODEL = "wake.model", N_WAKE_WORDS = "wake.words", N_SCREEN = "exec.screen", N_SHIZUKU = "shizuku.ready";
+            N_SCREEN = "exec.screen", N_SHIZUKU = "shizuku.ready";
 
     static final Map<String, Need> NEEDS = new LinkedHashMap<String, Need>();
 
@@ -150,9 +150,6 @@ public final class SelfCatalog {
         need(N_BATTERY, "电池优化白名单", "把 OneSay 设成「不优化」，熄屏久了才不会被系统停掉", true, Target.SYS_BATTERY);
         need(N_ASSIST, "默认助理", "在系统的默认应用 › 数字助理里选 OneSay", true, Target.SYS_ASSIST_ROLE);
         need(N_EXACT_ALARM, "闹钟和提醒权限", "在系统的闹钟和提醒设置里允许 OneSay", true, Target.SYS_EXACT_ALARM);
-        need(N_ARM64, "64 位处理器", "这台手机的处理器跑不了本地唤醒词，可以改用按键唤醒或默认助理", false, Target.NONE);
-        need(N_WAKE_MODEL, "唤醒词模型", "安装包里没带唤醒词模型，要按 README 的说明先放进来；放好之前可以用按键唤醒或默认助理", false, Target.NONE);
-        need(N_WAKE_WORDS, "你自己的唤醒词", "在 设置 › 基础设置 › 唤起方式 › 我的唤醒词 里填一条", true, Target.PAGE_WAKE);
         need(N_SCREEN, "读屏通道（无障碍服务或 Shizuku）", "打开 OneSay 的无障碍服务最省事", true, Target.SYS_A11Y);
         need(N_SHIZUKU, "Shizuku 在运行并已授权", "先打开 Shizuku 并启动它，再回来打开这一项（会弹授权框）", true, Target.SHIZUKU_APP);
     }
@@ -193,8 +190,6 @@ public final class SelfCatalog {
                 new String[]{"桌面小部件", "小部件", "小组件", "桌面插件"}, "长按桌面 › 小部件 › OneSay 就能摆出来"));
         l.add(toggle("entry.shortcut", "桌面快捷方式", W_WAKE, Target.PAGE_WAKE, false, null,
                 new String[]{"桌面快捷方式", "快捷方式"}, "长按 OneSay 图标，选「语音唤起」"));
-        l.add(toggle("entry.wake_word", "本地唤醒词", W_WAKE, Target.PAGE_WAKE, false, new String[]{N_MIC, N_ARM64, N_WAKE_MODEL, N_WAKE_WORDS},
-                new String[]{"本地唤醒词", "唤醒词", "语音唤醒", "喊名字唤醒"}, "改完唤醒服务会重新加载，过几秒生效"));
         l.add(toggle("entry.key_wake", "按键唤醒", W_WAKE, Target.PAGE_WAKE, false, new String[]{N_A11Y},
                 new String[]{"按键唤醒", "双击电源键", "双击电源", "电源键唤醒", "音量键唤醒", "长按音量键"},
                 "默认双击电源键唤起；很多手机把双击电源键给了相机，要先在系统设置里关掉"));

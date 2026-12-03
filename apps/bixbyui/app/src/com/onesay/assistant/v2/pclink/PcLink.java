@@ -102,7 +102,7 @@ public final class PcLink {
     /** 保存配对（不合法抛 IllegalArgumentException，消息可直接给人看）。 */
     public static PcPairing pair(Context c, String raw) {
         PcPairing p = PcPairing.parse(raw);
-        PcPairing.requireSecure(p, allowPlainV1(c));   // ★ fix-1118 SEC M6：旧版（v1 明文）配对码默认拒，用户在电脑联动页明确打开才收
+        PcPairing.requireSecure(p, allowPlainV1(c));   // ★ fix-1118 SEC M6：旧版（v1 明文）配对码默认拒；[mika-route E] 写路径已删，allowPlainV1() 永远 false，等于永远拒
         me(c);
         SharedPreferences.Editor e = sp(c).edit();
         SecretPrefs.put(e, K_KEY, PcB64.encodeUrl(p.key));
@@ -120,15 +120,12 @@ public final class PcLink {
         Log.i(TAG, "[PCLINK] 已解除配对");
     }
 
-    /** ★ fix-1118 SEC M6：允许旧版（电脑端 0.4.x，v1 明文）配对码 —— 默认关，用户在「电脑联动 › 配对」里明确打开。 */
+    /** ★ fix-1118 SEC M6：允许旧版（电脑端 0.4.x，v1 明文）配对码 —— 默认关。
+     * [mika-route E] 开关和写路径已删：这只剩读路径，旧存量 pref 再也写不成 true；allowPlainV1() 永远 false，v1 明文配对码一律拒。 */
     static final String K_ALLOW_PLAIN = "allow_plain_v1";
 
     public static boolean allowPlainV1(Context c) {
         return sp(c).getBoolean(K_ALLOW_PLAIN, false);
-    }
-
-    public static void setAllowPlainV1(Context c, boolean on) {
-        sp(c).edit().putBoolean(K_ALLOW_PLAIN, on).apply();
     }
 
     /** 电脑证书指纹（v1 配对为空串）。 */

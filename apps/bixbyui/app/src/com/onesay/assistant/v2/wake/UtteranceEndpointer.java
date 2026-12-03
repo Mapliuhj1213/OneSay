@@ -20,7 +20,7 @@ package com.onesay.assistant.v2.wake;
  *           {@link #DEF_INCOMPLETE_MS} = 3.2 s；</li>
  *       <li>{@link Completeness#NEUTRAL}（看不出来）：{@link #DEF_NEUTRAL_MS} = 2.0 s（≈ Siri 默认停顿时长）；</li>
  *       <li>{@link Completeness#COMPLETE}（问句 / 「吗呢吧」/ 动词 + 宾语的完整短指令）：{@link #DEF_COMPLETE_MS} = 1.3 s
- *           （≈ sherpa-onnx 端点规则 2 的 1.2 s）；</li>
+ *           （≈ 1.2 s）；</li>
  *     </ul>
  *   </li>
  *   <li>服务端 VAD 说「正在说」→ 一律不断句；</li>

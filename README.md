@@ -202,6 +202,21 @@ sh build.sh test     # 跑全部单元测试
 - 不打安装包也能直接用：装好 Java 17 后在 Windows 上用 `onesay.bat`（命令行用法见 `apps/desktop/README.md`）。
 - 想打成 `OneSay-Setup-0.5.1-x64.exe` 安装包：用 NSIS 打，在 Linux 上也能打，需要一份精简过的 Java 17 运行时目录，步骤见 `apps/desktop/installer/README.md`。
 
+## mika-route 分支：执行链修复
+
+`mika-route` 分支基于 `main`（24f2087），做了一批执行链相关的修复，见提交 `d332616`（`exec-chain fix P1-P9`）：
+
+- **P1 期望检查**：按 Mika 的两档做法改——`UiTree.El` 补 `text`/`desc`，`hasText` 匹配 label+text+desc（大小写/空白不敏感），`hasNewText` 按节点身份判新（修了计算器 2/5/0 的期望误判）。
+- **P2 循环守卫**：升级为可强制停——`OperationGuards` 三路 climb 带 `canStop=true`，`MikaExec` 预算 30；`PhoneAgent` 遇到 STUCK 直接 FAILED 并带最后报告（不再等恢复），LIMIT 仍问用户；两条 STUCK 原因统一加「已安全停止：」前缀。
+- **P3 应用列表**：接进 phone-agent——启动时查 `getApplicationInfo`，没装报 `app_not_found`；每轮 prompt 前置已装/没装/包名未知 + 商店状态；顶替整批直接拒。
+- **P4 批量执行**：第 1 步纯文字期望超时不再直接断批（动作已生效时继续，相对 back 步仍断）；`FsTree.canSetText`（ACTION_SET_TEXT）接进两处 walk。
+- **P5 设置导航**：标题/摘要拆分（`hasTitleText` 只认标题）；settings 直跳步骤（`RouteTool.settingsAction`）；`untilText` 走 `SettingsAlias`；prompt 写明 settings 用法，`wait_stable` 不是动作。
+- **P6 浏览器**：薄树算 blind + 一次性 Play 商店提示。
+- **P7 label 路由回落**：无专属页时 `settingsPageAction` 返回 null，`SelfSettingsHooks` 先试系统设置页再报 `SCHEMA_INVALID`。
+- **P8 坐标**：已印中心点（`e.cx/cy`）；+63px 疑为状态相关 bounds，留真机核对。
+- **P9 / B1–B5 walk 修复**：不再整枝剪不可见节点（子孙挂祖父，hidden 只记未进树者）；`ClickFallback`（面积/高度上限 + 对外动作 guard，只拦第二通道重敲）；`ChangeWait` 550ms 备用探针；读到 0/1 元素时再读一次比指纹记 `changedDuringRead`。
+- **单测**：8323 个，53 失败 = mika-route 基线，零新增失败。
+
 ## 隐私
 
 - Key 只存在本机：手机上用 Android Keystore 加密后写入应用私有存储，加密失败就不保存。带 Key 的请求只走 https / wss，不跟随重定向。

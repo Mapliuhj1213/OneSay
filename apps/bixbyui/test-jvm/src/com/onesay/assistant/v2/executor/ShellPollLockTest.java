@@ -8,7 +8,8 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.locks.ReentrantLock;
 import org.junit.Test;
 
-/** 审计 B-2：轮询类只读 root 命令拿不到 IPC 锁就跳过本轮，不排队，也不关掉全屏检测这一路。 */
+/** 审计 B-2（[mika-route D] 改写）：守护 IPC 锁已随守护删除，轮询不再排队、不再返回 BUSY；没后端直接拒绝。
+ * FullscreenPolicy.interpret(busy()) 纯函数仍保留，岛上的 BUSY 分支随之成为死分支。 */
 public class ShellPollLockTest {
 
     private static ShellExecutor bare() throws Exception {
@@ -19,42 +20,13 @@ public class ShellPollLockTest {
         return (ShellExecutor) u.allocateInstance(ShellExecutor.class);
     }
 
-    private static ReentrantLock ipcLock() throws Exception {
-        Field f = ShellExecutor.class.getDeclaredField("IPC_LOCK");
-        f.setAccessible(true);
-        return (ReentrantLock) f.get(null);
-    }
-
-    @Test public void pollReturnsBusyImmediatelyWhenChannelHeld() throws Exception {
-        final ReentrantLock lock = ipcLock();
-        final CountDownLatch held = new CountDownLatch(1), release = new CountDownLatch(1);
-        Thread holder = new Thread(new Runnable() {
-            @Override public void run() {
-                lock.lock();
-                try {
-                    held.countDown();
-                    release.await();
-                } catch (InterruptedException ignored) {
-                } finally {
-                    lock.unlock();
-                }
-            }
-        });
-        holder.start();
-        held.await();
-        try {
-            long t0 = System.nanoTime();
-            ShellExecutor.ShellResponse r = bare().executePoll("dumpsys window policy");
-            long ms = (System.nanoTime() - t0) / 1000000L;
-            assertTrue(r.isBusy);
-            assertFalse(r.isSuccess());
-            assertEquals(-2, r.rc);
-            assertTrue("不应排队等锁，实际 " + ms + "ms", ms < 200);
-            assertEquals(FullscreenPolicy.Read.BUSY, FullscreenPolicy.interpret(r));
-        } finally {
-            release.countDown();
-            holder.join();
-        }
+    @Test public void pollDeniesWithoutBackendInsteadOfBusy() throws Exception {
+        // [mika-route D] IPC_LOCK 已删：轮询不再等锁、不返回 BUSY；JVM 里没后端 → 直接拒绝（rc 77）
+        ShellExecutor.ShellResponse r = bare().executePoll("dumpsys window policy");
+        assertFalse(r.isBusy);
+        assertFalse(r.isSuccess());
+        assertTrue(r.isDenied);
+        assertEquals(ShellExecutor.RC_DENIED, r.rc);
     }
 
     @Test public void emptyCommandShortCircuits() throws Exception {
@@ -86,6 +58,6 @@ public class ShellPollLockTest {
         String fp = com.onesay.assistant.v2.kernel.KernelWiring.src("app/src/com/onesay/assistant/v2/s1/FullscreenPolicy.java");
         assertTrue(fp.contains(".executePoll(CMD)"));
         String se = com.onesay.assistant.v2.kernel.KernelWiring.src("app/src/com/onesay/assistant/v2/executor/ShellExecutor.java");
-        assertTrue(se.contains("IPC_LOCK.tryLock()"));
+        assertFalse("IPC 锁已随守护删除", se.contains("IPC_LOCK"));
     }
 }

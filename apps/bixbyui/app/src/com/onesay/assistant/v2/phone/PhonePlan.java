@@ -41,6 +41,8 @@ public final class PhonePlan {
         public String expect = "";
         public String expectGone = "";
         public String expectApp = "";
+        /** ★ exec-chain P5：settings 步骤要跳的设置页（wifi / bluetooth / battery / about / display / sound / notification / apps）。 */
+        public String page = "";
         public boolean waitStable;
         public int timeoutMs = 5000;
         public int holdMs = 800;
@@ -62,7 +64,8 @@ public final class PhonePlan {
 
         /** 重复动作检测用的键。 */
         public String sig() {
-            return op + ":" + id + ":" + text + ":" + dir + ":" + app + ":" + key + (x >= 0 ? ":" + x / 50 + "," + y / 50 : "");
+            return op + ":" + id + ":" + text + ":" + dir + ":" + app + ":" + key + (x >= 0 ? ":" + x / 50 + "," + y / 50 : "")
+                    + (page.length() > 0 ? ":" + page : "");
         }
 
         @Override public String toString() {
@@ -70,6 +73,7 @@ public final class PhonePlan {
             if (id >= 0) b.append(" [").append(id).append(']');
             if (x >= 0) b.append(" (").append(x).append(',').append(y).append(target.length() > 0 ? " " + target : "").append(')');
             if (text.length() > 0) b.append(" 「").append(text).append('」');
+            if (page.length() > 0) b.append(" 设置「").append(page).append("」");
             if (op.equals("scroll")) b.append(dir > 0 ? " 下" : " 上");
             if (app.length() > 0) b.append(' ').append(app);
             if (key.length() > 0) b.append(' ').append(key);
@@ -90,7 +94,8 @@ public final class PhonePlan {
     public String error = "";
 
     static final String[] OPS = {"tap", "long", "type", "scroll", "back", "home", "launch", "key", "wait", "swipe", "wait_until",
-            /** [exec-ground-1124] 退回这个 App 的首页（返回键退，退不回就从桌面重新打开）。 */ "reset_app"};
+            /** [exec-ground-1124] 退回这个 App 的首页（返回键退，退不回就从桌面重新打开）。 */ "reset_app",
+            /** ★ exec-chain P5：直跳系统设置页（{"do":"settings","page":"wifi"}）。 */ "settings"};
 
     /** ★ borrow-1112 wait_until：默认等 10 秒，最多 30 秒（超过按 30 秒算）。 */
     public static final int UNTIL_DEFAULT_MS = 10000, UNTIL_MAX_MS = 30000;
@@ -215,7 +220,7 @@ public final class PhonePlan {
                 boolean known = false;
                 for (String k : OPS) known |= k.equals(st.op);
                 if (!known) {
-                    p.error = "第 " + (i + 1) + " 步不认识的动作：" + st.op;
+                    p.error = "第 " + (i + 1) + " 步不认识的动作：" + st.op + "（动作只有这些：" + java.util.Arrays.toString(OPS) + "；wait_stable 不是动作，是每步里的字段）";
                     return p;
                 }
                 st.id = x.optInt("id", -1);
@@ -257,6 +262,7 @@ public final class PhonePlan {
                 st.expect = x.optString("expect", "");
                 st.expectGone = x.optString("expect_gone", "");
                 st.expectApp = x.optString("expect_app", "");
+                st.page = x.optString("page", "");   // ★ exec-chain P5：settings 步骤的页名
                 st.waitStable = x.optBoolean("wait_stable", false);
                 st.timeoutMs = (int) Math.max(500, Math.min(20000, x.optDouble("timeout_s", 5) * 1000));
                 st.holdMs = Math.max(300, Math.min(3000, x.optInt("hold_ms", 800)));

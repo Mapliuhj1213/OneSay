@@ -25,10 +25,7 @@ import com.onesay.assistant.v2.ui.FloatingSheetService;
  * 5. --ez show true           : 调起底部 Sheet 悬浮面板
  * 6. --ez test_voice true     : 注入语音通道唤醒（验证分级去抖，绕开 AEC 阻断）
  * 7. --es asrset/asron/asrprobe/asrasset : 云端 ASR（阿里云一句话识别）配置与验证
- * 8. --es spkfile <wav> [--es spkfile2 <wav2>] : 声纹提向量 / 两段余弦（P0 探针）
- *    --es spkenroll <wav> [--es spkname owner]  : 声纹注册（>9s 自动切 3s 段）
- *    --ez spklist true / --ez spkdel true [--es spkname n] : 状态 / 删除
- *    --es vpchk <wav>                           : 字比对门离线复测（离线识别已下线恒为空；r2/fixes 15 起产品里字比对已停用，仅留探针）
+ * 8. [mika-route C] 声纹探针（spkfile / spkenroll / spklist / spkdel / vpchk / setvpthr / vpdump）已随声纹下线删除
  * 9. --es s1 <cmd> [--es text …] : S1 看得见的后台（胶囊/取件码浮卡/圈选/剪贴板芯片）调试，见 S1TestDriver
  * 10. --es s2 <cmd> [--es text …] : S2 记得住（记忆库/习惯默认值/模拟隔天）调试，见 S2TestDriver
  * 11. --es diag <cmd> [--es text …] : #9 设置诊断（判定/真实只读诊断/键名核实/修复+撤销）调试，见 DiagTestDriver
@@ -209,15 +206,6 @@ public class TestRunReceiver extends BroadcastReceiver {
         //   --ei conv_keep_sec N  会话保持秒数（写 prefs bixby_conv/keep_sec，下次面板离屏生效；0 = 恢复默认 300）
         //   ★ int/1102：--ei conv_budget_tokens N  会话历史预算（token，0 = 默认 32768）；--es model_windows "模型=窗口,…" 覆盖模型窗口表
         //   ★ int/1102：--es chat_model <名>  对话模型（空 = 缺省 deepseek-flash；旧名 deepseek-chat 一律回缺省）
-        //   ★ int/1102：--es wakecue vendor|a|legacy  唤醒提示音来源（厂商原声 / 方案 A / 旧版；厂商找不到自动退回 A）
-        if (intent.hasExtra("wakecue")) {
-            final Context app = context.getApplicationContext();
-            final String v = intent.getStringExtra("wakecue");
-            com.onesay.assistant.v2.util.Threads.start("wakecue-set", new Runnable() {
-                @Override public void run() { Log.i(TAG, "[WAKE-CUE] " + com.onesay.assistant.v2.wake.WakeCueLoader.set(app, v)); }
-            });
-            return;
-        }
         //   ★ int/1102：--es thinking off|agent|all  思考模式（关 / 仅多步任务 / 全部；同设置 › 语音 › 思考模式）
         if (intent.hasExtra("thinking")) {
             com.onesay.assistant.v2.net.ThinkingMode.Level l = com.onesay.assistant.v2.router.ctx.ContextPrefs.setThinking(context, intent.getStringExtra("thinking"));
@@ -302,7 +290,7 @@ public class TestRunReceiver extends BroadcastReceiver {
         // 1.5 唤醒调参热调（对标高通 persist.wakeup.*）。
         //     必须在入口处处理 —— 放在声纹分支里会被前面的 return 挡住（实测无输出）。
         //     用法：
-        //       --es wakecfg "vp_pct=45,kws_score=9.0"   批量设置
+        //       --es wakecfg "short_chime=0"   批量设置（键见 WakeTuning.K_*；KWS/声纹键已下线）
         //       --es wakecfg dump                         打印当前值（值任意，仅起触发作用）
         //       --ez wakecfg_reset true                   复位默认
         if (intent.hasExtra("wakecfg") || intent.hasExtra("wakecfg_reset")) {
@@ -332,30 +320,6 @@ public class TestRunReceiver extends BroadcastReceiver {
                 Log.i(TAG, "[SCREENOFF] 暂停注入 pause=" + pv);
             }
             Log.i(TAG, "[SCREENOFF] " + com.onesay.assistant.v2.wake.WakeService.screenOffStatus());
-            return;
-        }
-
-        // 1.6 //     起因是"同一人同一模板 cos 在 0.148~0.786 之间摆动"，
-        //     怀疑固定 2200ms 回溯窗口里有效语音占比剧烈波动。
-        //     用法：
-        //       --ez vpdump true      开（每次唤醒把送声纹的音频落盘 + 打印指标）
-        //       --ez vpdump false     关
-        //       --ez vpdiagclear true 清空诊断目录
-        //     文件落在 /data/data/com.onesay.assistant/files/voiceprint/diag/
-        if (intent.hasExtra("vpdiagclear")) {
-            com.onesay.assistant.v2.wake.WakeService ws = com.onesay.assistant.v2.wake.WakeService.peek();
-            int n = ws == null ? -1 : ws.clearVpDiagnostic();
-            Log.i(TAG, "[VP-DIAG] clear n=" + n + (ws == null ? "（服务未运行）" : ""));
-            return;
-        }
-        if (intent.hasExtra("vpdump")) {
-            boolean on = intent.getBooleanExtra("vpdump", false);
-            com.onesay.assistant.v2.wake.WakeService ws = com.onesay.assistant.v2.wake.WakeService.peek();
-            if (ws == null) {
-                Log.i(TAG, "[VP-DIAG] 服务未运行，开关未生效");
-            } else {
-                ws.setDiagnoseVp(on);
-            }
             return;
         }
 
@@ -649,77 +613,6 @@ public class TestRunReceiver extends BroadcastReceiver {
         final String playWav = intent.getStringExtra("playwav");
         if (playWav != null && playWav.length() > 0) {
             startLoopPlayback(playWav, intent.getIntExtra("playms", 20000));
-            return;
-        }
-
-        // P0 声纹探针（说话人验证）
-        //
-        //   P0 三判据（方案 §7）：① 无 UnsatisfiedLinkError（引擎能建起来）
-        //   ② Note8 实测 RTF < 0.5  ③ 同人两段 cos > 异人两段 cos
-        //
-        //   用法：
-        //     --es spkfile  <wav> [--es spkfile2 <wav2>]   提向量；给第二个则算余弦
-        //     --es spkenroll <wav> [--es spkname owner]    注册（安静环境，3~5 句更佳）
-        //     --ez spklist true / --ez spkdel true [--es spkname n]
-        //   （wav 需 16k/mono/16bit PCM；模型在 filesDir/voiceprint/）
-        //
-        //   //     --es wakevp <wav>      模拟"唤醒声纹兜底验证"：取 wav 尾部 2.2s（与运行时
-        //                            回溯窗口一致）提向量 → 与 owner 算 cos → 按当前阈值判定
-        //     --ei setvpthr <0~100>  设置唤醒兜底阈值（百分比），实时生效、无需重装
-        final String spkFileProbe = intent.getStringExtra("spkfile");
-        final String spkEnrollProbe = intent.getStringExtra("spkenroll");
-        final String spkWakeVpProbe = intent.getStringExtra("wakevp");
-        if (spkFileProbe != null || spkEnrollProbe != null || spkWakeVpProbe != null
-                || intent.hasExtra("setvpthr")
-                || intent.getBooleanExtra("spklist", false)
-                || intent.getBooleanExtra("spkdel", false)) {
-            final PendingResult pr = goAsync();
-            new Thread(new Runnable() {
-                @Override
-                public void run() {
-                    try {
-                        runSpeakerProbe(context, intent);
-                    } catch (Throwable t) {
-                        Log.e(TAG, "[SPK] 探针异常: " + t, t);
-                    } finally {
-                        pr.finish();
-                    }
-                }
-            }).start();
-            return;
-        }
-
-        // 声纹注册「字比对」门离线复测
-        //   --es vpchk <wav> → 把该 wav 当作"刚录的一段"，打印离线识别文本 +
-        //   与 4 个引导句的匹配率（走与产品完全相同的 matchRatio 实现）。
-        final String vpChkFile = intent.getStringExtra("vpchk");
-        if (vpChkFile != null && vpChkFile.length() > 0) {
-            final PendingResult pr = goAsync();
-            new Thread(new Runnable() {
-                @Override
-                public void run() {
-                    try {
-                        byte[] pcm = stripWavHeader(readFile(vpChkFile));
-                        Log.i(TAG, "[VPCHK] 输入=" + vpChkFile + " pcm=" + pcm.length + " bytes");
-                        String heard = com.onesay.assistant.v2.wake.WakeService.recognizeOffline(pcm);
-                        Log.i(TAG, "[VPCHK] 离线识别=[" + heard + "]");
-                        // 改为直接引用 PHRASES（原先复制了一份硬编码，
-                        //   引导词从中文改英文时漏改会静默失效）。
-                        String[] phrases = com.onesay.assistant.v2.ui.VoiceprintEnrollController.PHRASES;
-                        for (int i = 0; i < phrases.length; i++) {
-                            float r = com.onesay.assistant.v2.ui.VoiceprintEnrollController.matchRatio(
-                                    com.onesay.assistant.v2.ui.VoiceprintEnrollController.normCn(heard),
-                                    com.onesay.assistant.v2.ui.VoiceprintEnrollController.normCn(phrases[i]));
-                            Log.i(TAG, "[VPCHK] vs 「" + phrases[i] + "」 匹配率=" + String.format("%.2f", r)
-                                    + " 通过(>=0.40)=" + (r >= 0.4f));
-                        }
-                    } catch (Throwable t) {
-                        Log.e(TAG, "[VPCHK] 异常: " + t, t);
-                    } finally {
-                        pr.finish();
-                    }
-                }
-            }).start();
             return;
         }
 
@@ -1529,19 +1422,6 @@ public class TestRunReceiver extends BroadcastReceiver {
             return;
         }
 
-        // --- 模式 ---
-        String mode = intent.getStringExtra("asrmode");
-        if (mode != null && mode.length() > 0) {
-            try {
-                cfg.setMode(com.onesay.assistant.v2.asr.AsrRouter.Mode.valueOf(mode.trim()));
-                Log.i(TAG, "[ASR] 调度模式 = " + cfg.getMode().name());
-            } catch (Throwable t) {
-                Log.w(TAG, "[ASR] 未知模式: " + mode
-                        + "（可选 OFFLINE_ONLY / OFFLINE_FIRST_CLOUD_FALLBACK / CLOUD_FIRST_FALLBACK_OFFLINE）");
-            }
-            return;
-        }
-
         // --- 清凭据 ---
         if (intent.getBooleanExtra("asrclear", false)) {
             cfg.clearCredentials();
@@ -1898,164 +1778,6 @@ public class TestRunReceiver extends BroadcastReceiver {
         return data;
     }
 
-    // ---------- P0 声纹探针实现（2026-10-04） ----------
-
-    /**
-     * 声纹探针：注册 / 提向量 / 两段余弦 / 验证。
-     * 观测点全部走日志（[SPK] 前缀）—— UI 抓取会被别的 App 抢焦点，日志才可靠。
-     */
-    private static void runSpeakerProbe(Context ctx, Intent it) {
-        com.onesay.assistant.v2.asr.SpeakerVerifier sv =
-                com.onesay.assistant.v2.asr.SpeakerVerifier.get(ctx);
-
-        String name = it.getStringExtra("spkname");
-        if (name == null || name.length() == 0) name = "owner";
-
-        if (it.getBooleanExtra("spkdel", false)) {
-            boolean ok = sv.removeName(name);
-            Log.i(TAG, "[SPK] 删除 " + name + " -> " + ok + "；状态: " + sv.describeStatus());
-            return;
-        }
-
-        // --ei setvpthr NN → 设置"唤醒声纹兜底阈值"（NN = 百分比 0~100）。
-        //   r2/fixes 15：以前写的是旧键 wake_vp_cfg/threshold_pct（审计 G1 起 WakeService 不再读，探针形同虚设）；
-        //   现在写 WakeTuning 的 vp_pct —— 与 WakeService.getWakeVpThreshold() 读的是同一个键，实时生效。
-        if (it.hasExtra("setvpthr")) {
-            int pct = clampVpPct(it.getIntExtra("setvpthr", com.onesay.assistant.v2.wake.WakeTuning.DEF_VP_PCT));
-            com.onesay.assistant.v2.wake.WakeTuning tuning = com.onesay.assistant.v2.wake.WakeTuning.get(ctx);
-            tuning.applyCsv(com.onesay.assistant.v2.wake.WakeTuning.K_VP_PCT + "=" + pct);
-            int now = tuning.vpThresholdPct();
-            Log.i(TAG, "[KWS-VP] 唤醒声纹兜底阈值已设为 " + pct + "%"
-                    + "（回读 " + now + "%，即 " + (now / 100.0f) + "）");
-            return;
-        }
-
-        // 先建引擎（无论哪条子命令，都先把状态打出来 —— JNI 匹配与否第一眼可见）
-        boolean avail = sv.isAvailable();
-        Log.i(TAG, "[SPK] 状态: " + sv.describeStatus());
-        if (!avail && (it.getStringExtra("spkenroll") != null || it.getStringExtra("spkfile") != null)) {
-            Log.e(TAG, "[SPK] 引擎不可用，后续动作跳过");
-            return;
-        }
-
-        // --es wakevp <wav> → 模拟"唤醒声纹兜底验证"：
-        //   取该 wav 的**尾部 2.2s**（与运行时回溯窗口完全一致）→ 提向量 →
-        //   与 owner 算 cos 裸分数 → 按**当前生效阈值**给出判定。
-        //   用途：拿任意音频（尤其主人/他人不同距离、不同音量）测分数分布，据此校准阈值。
-        final String wakeVpWav = it.getStringExtra("wakevp");
-        if (wakeVpWav != null && wakeVpWav.length() > 0) {
-            if (!avail) {
-                Log.e(TAG, "[KWS-VP] 引擎不可用，跳过");
-                return;
-            }
-            try {
-                float[] all = com.onesay.assistant.v2.asr.SpeakerVerifier.readWavAsFloat(wakeVpWav);
-                int want = 2200 * 16000 / 1000;              // 2.2s 回溯窗口
-                int min = 16000 * 6 / 5;                     // 1.2s（与 MIN_AUDIO_SEC 对齐）
-                int n = Math.min(all.length, want);
-                if (n < min) {
-                    Log.e(TAG, "[KWS-VP] wav 太短: " + (all.length / 16000.0f) + "s < 1.2s");
-                    return;
-                }
-                float[] seg = new float[n];
-                System.arraycopy(all, all.length - n, seg, 0, n);   // ★ 取尾部（模拟回溯）
-                long t0 = android.os.SystemClock.elapsedRealtime();
-                float[] emb = sv.extractFromSamples(seg, 16000);
-                long cost = android.os.SystemClock.elapsedRealtime() - t0;
-                if (emb == null) {
-                    Log.e(TAG, "[KWS-VP] 提向量失败");
-                    return;
-                }
-                float score = sv.scoreName("owner", emb);
-                int pct = ctx.getSharedPreferences("wake_vp_cfg", Context.MODE_PRIVATE)
-                        .getInt("threshold_pct", 45);
-                float thr = pct / 100.0f;
-                Log.i(TAG, "[KWS-VP] wakevp 模拟: " + new java.io.File(wakeVpWav).getName()
-                        + " 取尾部=" + (n / 16) + "ms"
-                        + " cos=" + String.format("%.3f", score)
-                        + " 阈值=" + String.format("%.2f", thr)
-                        + " → " + (score >= thr ? "通过" : "不通过")
-                        + "；提向量耗时=" + cost + "ms");
-            } catch (Throwable t) {
-                Log.e(TAG, "[KWS-VP] 异常: " + t);
-            }
-            return;
-        }
-
-        String enrollWav = it.getStringExtra("spkenroll");
-        if (enrollWav != null && enrollWav.length() > 0) {
-            long t0 = android.os.SystemClock.elapsedRealtime();
-            int segs = sv.enrollFromWav(name, enrollWav);
-            long dt = android.os.SystemClock.elapsedRealtime() - t0;
-            if (segs > 0) {
-                Log.i(TAG, "[SPK] 注册[" + name + "] 成功 段数=" + segs + " 总耗时=" + dt + "ms");
-            } else {
-                Log.e(TAG, "[SPK] 注册[" + name + "] 失败（详见上方日志）");
-            }
-        }
-
-        String f1 = it.getStringExtra("spkfile");
-        if (f1 == null || f1.length() == 0) return;
-
-        com.onesay.assistant.v2.asr.SpeakerVerifier.ExtractResult r1 = sv.extractFromWav(f1);
-        if (!r1.ok()) {
-            Log.e(TAG, "[SPK] embed[1] 失败: " + r1.err + " (" + f1 + ")");
-        } else {
-            Log.i(TAG, "[SPK] embed[1] " + new java.io.File(f1).getName()
-                    + " 音频=" + String.format("%.2f", r1.seconds) + "s"
-                    + " 耗时=" + r1.costMs + "ms"
-                    + " RTF=" + String.format("%.3f", r1.rtf)
-                    + " dim=" + r1.emb.length);
-            // --ez spkdump true → 把这段的 embedding 导出为文件
-            // （Java DataOutputStream = Big-Endian；主机端解析示例见 _spkref 分析脚本）。
-            // 用途：主机侧做跨类余弦对比（你的声纹 vs 其他音频的特征距离）。
-            if (it.getBooleanExtra("spkdump", false)) {
-                try {
-                    java.io.DataOutputStream dos = new java.io.DataOutputStream(
-                            new java.io.FileOutputStream(
-                                    new java.io.File(ctx.getFilesDir(), "voiceprint/dump_embedding.bin")));
-                    dos.writeInt(r1.emb.length);
-                    dos.writeInt(1);
-                    dos.writeInt(r1.emb.length);
-                    for (int i = 0; i < r1.emb.length; i++) {
-                        dos.writeFloat(r1.emb[i]);
-                    }
-                    dos.flush();
-                    dos.close();
-                    Log.i(TAG, "[SPK] embedding 已导出: files/voiceprint/dump_embedding.bin");
-                } catch (Throwable t) {
-                    Log.e(TAG, "[SPK] dump 失败: " + t);
-                }
-            }
-        }
-
-        String f2 = it.getStringExtra("spkfile2");
-        if (f2 != null && f2.length() > 0) {
-            com.onesay.assistant.v2.asr.SpeakerVerifier.ExtractResult r2 = sv.extractFromWav(f2);
-            if (!r2.ok()) {
-                Log.e(TAG, "[SPK] embed[2] 失败: " + r2.err + " (" + f2 + ")");
-            } else {
-                Log.i(TAG, "[SPK] embed[2] " + new java.io.File(f2).getName()
-                        + " 音频=" + String.format("%.2f", r2.seconds) + "s"
-                        + " 耗时=" + r2.costMs + "ms"
-                        + " RTF=" + String.format("%.3f", r2.rtf)
-                        + " dim=" + r2.emb.length);
-            }
-            if (r1.ok() && r2.ok()) {
-                float cos = com.onesay.assistant.v2.asr.SpeakerVerifier.cosine(r1.emb, r2.emb);
-                Log.i(TAG, "[SPK] ★ 余弦(1,2) = " + cos);
-            }
-        }
-
-        if (r1.ok() && sv.listNames().length > 0) {
-            float thr = it.getIntExtra("spkthr", 35) / 100.0f;
-            String who = sv.searchName(r1.emb, thr);
-            boolean ok = sv.verifyName(name, r1.emb, thr);
-            Log.i(TAG, "[SPK] verify(" + name + ", thr=" + thr + ") = " + ok
-                    + "；search -> " + (who.length() == 0 ? "(无匹配)" : who));
-        }
-    }
-
     // ---------- P1-2 声学回放（供"依赖麦克风"的链路做真实声学验证） ----------
 
     /** 当前正在回放的播放器。同时只留一个 —— 再次调用会先停掉上一个。 */
@@ -2108,8 +1830,4 @@ public class TestRunReceiver extends BroadcastReceiver {
         }
     }
 
-    /** r2/fixes 15：setvpthr 的取值钳到 0~100（与 WakeTuning.vpThresholdPct 读取时的钳制一致）。 */
-    static int clampVpPct(int pct) {
-        return pct < 0 ? 0 : (pct > 100 ? 100 : pct);
     }
-}

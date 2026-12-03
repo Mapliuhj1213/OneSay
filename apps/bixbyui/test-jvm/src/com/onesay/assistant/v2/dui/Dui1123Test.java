@@ -152,8 +152,9 @@ public class Dui1123Test {
     }
 
     @Test public void b37_uiUsesScrub() throws Exception {
-        assertTrue(src("ui/console/VoicePage.java").contains("UserErrText.scrub(sv.getLoadError()"));
-        assertTrue(src("ui/VoiceprintEnrollController.java").contains("UserErrText.scrub(sv.getLoadError()"));
+        // [mika-route C] 声纹 UI 已下线：语音页不再有声纹行，也就不再有内部路径可露。
+        assertFalse(src("ui/console/VoicePage.java").contains("Voiceprint"));
+        assertFalse(new File(System.getProperty("bixby.root", "."), "app/src/com/onesay/assistant/v2/ui/VoiceprintEnrollController.java").exists());
     }
 
     // ---------------- B3 / B22

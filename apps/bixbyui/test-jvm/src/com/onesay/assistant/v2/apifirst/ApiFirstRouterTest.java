@@ -314,4 +314,15 @@ public class ApiFirstRouterTest {
         assertEquals(9, c.get(java.util.Calendar.HOUR_OF_DAY));
         assertEquals(-1, RouteTool.epochMillis("2026-11-12", null, tz, 0L));
     }
+
+    /** ★ exec-chain P7：专属页映射（对不上返回 null，别用通用设置页冒充）；settingsAction 在此基础上回落到设置首页。 */
+    @Test public void settingsPageActionOnlyMapsSpecificPages() {
+        assertEquals("android.settings.BATTERY_SAVER_SETTINGS", RouteTool.settingsPageAction("电池"));
+        assertEquals("android.settings.DEVICE_INFO_SETTINGS", RouteTool.settingsPageAction("我的手机"));
+        assertEquals("android.settings.WIFI_SETTINGS", RouteTool.settingsPageAction("wifi"));
+        assertNull(RouteTool.settingsPageAction(""));
+        assertNull(RouteTool.settingsPageAction("不知道哪一页"));
+        assertNull(RouteTool.settingsPageAction(null));
+        assertEquals("android.settings.SETTINGS", RouteTool.settingsAction("不知道哪一页"));
+    }
 }

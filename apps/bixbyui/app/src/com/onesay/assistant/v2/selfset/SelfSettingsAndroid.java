@@ -83,7 +83,6 @@ public final class SelfSettingsAndroid {
             boolean on = Boolean.TRUE.equals(v);
             if (id.startsWith("entry.")) {
                 com.onesay.assistant.v2.entry.Entries.setEnabled(app, id, on);
-                if (BuiltinEntries.WAKE_WORD.equals(id)) restartWake(app);
                 return true;
             }
             if ("privacy.redact".equals(id)) com.onesay.assistant.v2.privacy.PrivacySettings.REDACT.set(app, on);
@@ -100,7 +99,6 @@ public final class SelfSettingsAndroid {
             }
             else if ("plug.quicknote".equals(id)) {
                 com.onesay.assistant.v2.kernel.plugins.QuickNotePlugin.SWITCH.set(app, on);
-                com.onesay.assistant.v2.wake.WakeService.syncGestureFlag(app);
             } else if ("plug.memory".equals(id)) com.onesay.assistant.v2.s2.S2Settings.set(app, com.onesay.assistant.v2.s2.S2Settings.KEY_MEMORY, on);
             else if ("plug.diag".equals(id)) com.onesay.assistant.v2.diag.DiagSettings.set(app, com.onesay.assistant.v2.diag.DiagSettings.KEY_ENABLED, on);
             else if ("plug.phone".equals(id)) app.getSharedPreferences(com.onesay.assistant.v2.phone.PhoneHooks.PREF, Context.MODE_PRIVATE).edit()
@@ -116,17 +114,6 @@ public final class SelfSettingsAndroid {
         } catch (Throwable t) {
             com.onesay.assistant.v2.applog.AppLog.w("SelfSet", "写设置出错 " + id + ": " + t.getClass().getSimpleName());
             return false;
-        }
-    }
-
-    /** 唤醒词开关变了：让唤醒服务重新加载（和设置页「重启唤醒服务后生效」同一件事）。 */
-    static void restartWake(Context app) {
-        try {
-            Intent i = new Intent(app, com.onesay.assistant.v2.wake.WakeService.class);
-            app.stopService(i);
-            if (Build.VERSION.SDK_INT >= 26) app.startForegroundService(i);
-            else app.startService(i);
-        } catch (Throwable ignored) {
         }
     }
 
@@ -165,31 +152,12 @@ public final class SelfSettingsAndroid {
                 return Tri.of(app.checkSelfPermission("android.permission.POST_NOTIFICATIONS") == PackageManager.PERMISSION_GRANTED);
             }
             if (SelfCatalog.N_BATTERY.equals(needId)) return Tri.of(com.onesay.assistant.v2.ui.console.StatusProbe.batteryWhitelisted(app));
-            if (SelfCatalog.N_ASSIST.equals(needId)) return Tri.of(com.onesay.assistant.v2.assist.AssistRoleHost.isDefault(app));
             if (SelfCatalog.N_EXACT_ALARM.equals(needId)) {
                 if (Build.VERSION.SDK_INT < 31) return Tri.YES;
                 android.app.AlarmManager am = (android.app.AlarmManager) app.getSystemService(Context.ALARM_SERVICE);
                 if (am == null) return Tri.UNKNOWN;
                 Object r = am.getClass().getMethod("canScheduleExactAlarms").invoke(am);   // API 31；android-28 SDK 编译只能反射
                 return r instanceof Boolean ? Tri.of((Boolean) r) : Tri.UNKNOWN;
-            }
-            if (SelfCatalog.N_ARM64.equals(needId)) {
-                if (Build.VERSION.SDK_INT < 21) return Tri.UNKNOWN;
-                for (String abi : Build.SUPPORTED_ABIS) if ("arm64-v8a".equals(abi)) return Tri.YES;
-                return Tri.NO;
-            }
-            if (SelfCatalog.N_WAKE_MODEL.equals(needId)) {
-                if (new java.io.File(app.getFilesDir(), "kws/encoder.onnx").isFile()) return Tri.YES;
-                try {
-                    app.getAssets().open("kws_model.zip").close();
-                    return Tri.YES;
-                } catch (java.io.IOException e) {
-                    return Tri.NO;
-                }
-            }
-            if (SelfCatalog.N_WAKE_WORDS.equals(needId)) {
-                String lines = com.onesay.assistant.v2.wake.WakeWordSettings.getLines(app);
-                return Tri.of(lines.trim().length() > 0 && com.onesay.assistant.v2.wake.WakeWords.validate(lines, null) == null);
             }
             if (SelfCatalog.N_SHIZUKU.equals(needId)) {
                 com.onesay.assistant.v2.platform.ShizukuBridge br = new com.onesay.assistant.v2.platform.ShizukuBridge();
@@ -198,9 +166,7 @@ public final class SelfSettingsAndroid {
             if (SelfCatalog.N_SCREEN.equals(needId)) {
                 if (Boolean.TRUE.equals(secureContains(app, "enabled_accessibility_services", pkg + "/"))) return Tri.YES;
                 if (Boolean.TRUE.equals(com.onesay.assistant.v2.platform.ExecBackendHost.shizukuReady(app))) return Tri.YES;
-                com.onesay.assistant.v2.platform.DeviceProfile p = com.onesay.assistant.v2.platform.DeviceCapabilityProbe.cached(app);
-                if (p != null && p.get(com.onesay.assistant.v2.platform.DeviceCap.EXEC_DAEMON) == Tri.YES) return Tri.YES;
-                return p == null ? Tri.UNKNOWN : Tri.NO;
+                return Tri.NO;
             }
         } catch (Throwable ignored) {
         }

@@ -7,7 +7,6 @@ import com.onesay.assistant.v2.executor.ShellExecutor;
 import com.onesay.plugin.api.exec.ExecBackend;
 import com.onesay.plugin.api.exec.ExecBackends;
 import com.onesay.plugin.api.exec.ExecResult;
-import com.onesay.plugin.exec.root.RootExecBackend;
 import com.onesay.plugin.exec.shizuku.ShizukuExecBackend;
 import com.onesay.plugin.exec.shizuku.ShizukuWhitelist;
 
@@ -15,8 +14,8 @@ import com.onesay.plugin.exec.shizuku.ShizukuWhitelist;
  * 宿主侧：注册执行后端插件（libs/plugins/exec-*），读写用户在「设备能力 › 执行后端」里的选择。
  * 默认不选任何后端 —— 开源构建的特权动作因此默认置灰；选中的后端报告可用后才点亮。
  *
- * <p>选 {@code root}（执行守护）时命令照旧走 {@link ShellExecutor} 的守护通道；选 {@code root_su} / {@code shizuku} 时，
- * {@link ShellExecutor#execute} 改交给该后端（见 {@link #delegate()}）。
+ * <p>[mika-route D] root 后端（执行守护 / su 直连）已删除，只剩 Shizuku 一档；
+ * {@link ShellExecutor#execute} 经 {@link #delegate()} 交给选中的后端，无后端时直接拒绝（见 {@link ExecTierRouter}）。
  */
 public final class ExecBackendHost {
     private ExecBackendHost() {}
@@ -39,19 +38,6 @@ public final class ExecBackendHost {
             try {
             final Context app = ctx.getApplicationContext() != null ? ctx.getApplicationContext() : ctx;
             sApp = app;
-            ExecBackends.register(RootExecBackend.daemon(new RootExecBackend.Channel() {
-                @Override public ExecResult run(String command, long timeoutMs) {
-                    ShellExecutor.ShellResponse r = new ShellExecutor(app).execute(command);
-                    return new ExecResult(r.rc, r.output, r.isTimeout, r.isDown);
-                }
-
-                @Override public ExecBackend.Tri online() {
-                    DeviceProfile p = DeviceCapabilityProbe.cached(app);
-                    Tri t = p == null ? Tri.UNKNOWN : p.get(DeviceCap.EXEC_DAEMON);
-                    return t == Tri.YES ? ExecBackend.Tri.YES : (t == Tri.NO ? ExecBackend.Tri.NO : ExecBackend.Tri.UNKNOWN);
-                }
-            }));
-            ExecBackends.register(RootExecBackend.su(null));
             ShizukuExecBackend shz;
             try {
                 ShizukuWhitelist wl = new ShizukuWhitelist(app.getPackageName());
@@ -86,24 +72,16 @@ public final class ExecBackendHost {
             sShizukuOn = sp(app).getBoolean(KEY_SHIZUKU, false);
             sInit = true;
             } catch (Throwable t) {
-                // 宿主环境不完整（例如 JVM 单测里的假 Context）：不注册任何后端 = 特权动作保持置灰，守护通道照旧。
+                // 宿主环境不完整（例如 JVM 单测里的假 Context）：不注册任何后端 = 特权动作保持置灰。
             }
         }
     }
 
-    /** 设置页：选后端（"" = 不选）。su 模式选中后后台探测一次（会触发 root 管理器授权弹窗）。 */
+    /** 设置页：选后端（"" = 不选）。 */
     public static void select(Context ctx, final String id) {
         ensureInit(ctx);
         sp(ctx).edit().putString(KEY_BACKEND, id == null ? ExecBackends.NONE : id).apply();
         ExecBackends.select(id);
-        final ExecBackend b = ExecBackends.get(id);
-        if (b instanceof RootExecBackend && "root_su".equals(b.id())) {
-            com.onesay.assistant.v2.util.Threads.start("exec-su-probe", new Runnable() {
-                @Override public void run() {
-                    ((RootExecBackend) b).probe();
-                }
-            });
-        }
     }
 
     /** ★ priv-llm：「Shizuku 特权」开关（默认关）。 */
@@ -132,23 +110,22 @@ public final class ExecBackendHost {
         return sShizuku;
     }
 
-    /** ★ priv-llm：按执行档位（su / root 守护 / Shizuku 白名单 / 原守护）决定这条命令走哪里，见 {@link ExecTierRouter}。 */
+    /** ★ priv-llm：按执行档位（Shizuku 白名单 / 拒绝）决定这条命令走哪里，见 {@link ExecTierRouter}。 */
     public static ExecTierRouter.Route route(String command) {
-        if (!sInit) return ExecTierRouter.DAEMON;
+        if (!sInit) return new ExecTierRouter.Route(ExecTierRouter.Kind.DENY, null, "NOT_INIT");
         return ExecTierRouter.route(command, ExecBackends.ready(), sShizuku, sShizukuOn);
     }
 
     /**
-     * {@link ShellExecutor} 用：选中的是非守护后端且此刻可用 → 返回它；否则 null（照旧走守护）。
+     * {@link ShellExecutor} 用：选中的后端此刻可用 → 返回它；否则 null（调用方直接拒绝）。
      */
     public static ExecBackend delegate() {
         if (!sInit) return null;
-        ExecBackend b = ExecBackends.ready();
-        return b != null && !"root".equals(b.id()) ? b : null;
+        return ExecBackends.ready();
     }
 
     /**
-     * ★ a11y-1118：这条命令此刻是不是落在 Shizuku 档（没有可用的 root / su，Shizuku 开着且可用）。
+     * ★ a11y-1118：这条命令此刻是不是落在 Shizuku 档（Shizuku 开着且可用）。
      * 读屏助手据此改发精确 argv（{@link #spawnFastScreenHelper}），识屏截图据此先试外部缓存目录。
      */
     public static boolean shizukuTier(Context ctx) {

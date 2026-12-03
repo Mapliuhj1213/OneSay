@@ -20,6 +20,8 @@ import java.util.Set;
 /**
  * 每次任务一份的操作守卫。只有动作确实没有效果、重复读取没有新内容或工具连续失败时才提醒并最终叫停；
  * 新的页面或读到新内容会清掉无进展计数。
+ * ★ exec-chain P2（2026-11-26）：原地打转的三条梯子（state_cycle / same_state / no_new_state）以前只提醒、永远不停，
+ * T2 45 轮无用重复就是这么烧掉的；现在它们到顶也叫停。
  */
 public final class OperationGuards {
 
@@ -177,7 +179,7 @@ public final class OperationGuards {
         visits.put(hash, n);
         if (GuardRules.cycle(new ArrayList<Long>(trail)) != null) return Collections.emptyList();
         Integer w = visitsWarnedAt.get(hash);
-        GuardRules.Rung r = GuardRules.climb(n, GuardRules.sameStateLadder(stepBudget), w == null ? 0 : w, false);   // 上游现版本已不按旧界面叫停：只提醒
+        GuardRules.Rung r = GuardRules.climb(n, GuardRules.sameStateLadder(stepBudget), w == null ? 0 : w, true);   // ★ exec-chain P2：以前只提醒，现在到顶就停
         if (r == null) return Collections.emptyList();
         visitsWarnedAt.put(hash, r.threshold);
         return verdict("same_state", r.severity, ev("visits", n), n, true, 0);
@@ -189,7 +191,7 @@ public final class OperationGuards {
             cycleWarnedAt = 0;
             return Collections.emptyList();
         }
-        GuardRules.Rung r = GuardRules.climb(c.rounds(), GuardRules.cycleLadder(stepBudget), cycleWarnedAt, false);   // 同上：只提醒
+        GuardRules.Rung r = GuardRules.climb(c.rounds(), GuardRules.cycleLadder(stepBudget), cycleWarnedAt, true);   // ★ exec-chain P2：以前只提醒，现在到顶就停
         if (r == null) return Collections.emptyList();
         cycleWarnedAt = r.threshold;
         Map<String, Object> e = ev("states", c.period);
@@ -198,7 +200,7 @@ public final class OperationGuards {
     }
 
     private List<Verdict> noNewState() {
-        GuardRules.Rung r = GuardRules.climb(sinceNewState, GuardRules.noNewStateLadder(stepBudget), sinceNewWarnedAt, false);
+        GuardRules.Rung r = GuardRules.climb(sinceNewState, GuardRules.noNewStateLadder(stepBudget), sinceNewWarnedAt, true);   // ★ exec-chain P2：到顶就停
         if (r == null) return Collections.emptyList();
         sinceNewWarnedAt = r.threshold;
         return verdict("no_new_state", r.severity, ev("actions", sinceNewState), sinceNewState, true, 0);

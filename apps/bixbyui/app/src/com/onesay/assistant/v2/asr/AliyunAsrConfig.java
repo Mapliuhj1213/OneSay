@@ -37,7 +37,6 @@ public final class AliyunAsrConfig {
     private static final String PREF_NAME = "bixby_asr_cfg";
 
     private static final String K_ENABLED = "enabled";
-    private static final String K_MODE = "mode";
     private static final String K_AK_ID = "ak_id";
     private static final String K_AK_SECRET = "ak_secret";
     private static final String K_APP_KEY = "app_key";
@@ -92,23 +91,6 @@ public final class AliyunAsrConfig {
 
     public void setEnabled(boolean enabled) {
         sp().edit().putBoolean(K_ENABLED, enabled).apply();
-    }
-
-    /**
-     * 调度模式，取值见 {@link AsrRouter.Mode}。
-     * 默认 {@code OFFLINE_FIRST_CLOUD_FALLBACK}：离线先跑，离线搞不定才用云端。
-     */
-    public AsrRouter.Mode getMode() {
-        String v = sp().getString(K_MODE, AsrRouter.Mode.OFFLINE_FIRST_CLOUD_FALLBACK.name());
-        try {
-            return AsrRouter.Mode.valueOf(v);
-        } catch (Throwable ignore) {
-            return AsrRouter.Mode.OFFLINE_FIRST_CLOUD_FALLBACK;
-        }
-    }
-
-    public void setMode(AsrRouter.Mode mode) {
-        sp().edit().putString(K_MODE, mode.name()).apply();
     }
 
     // ------------------------------------------------------------------
@@ -405,7 +387,6 @@ public final class AliyunAsrConfig {
     public String describe() {
         StringBuilder sb = new StringBuilder();
         sb.append("enabled=").append(isEnabled());
-        sb.append(", mode=").append(getMode().name());
         sb.append(", appKey=").append(mask(getAppKey(), 4));
         if (getRemoteTokenUrl().length() > 0) {
             sb.append(", 凭据=代理模式(地址已配置)");   // ★ M-3：代理地址可能带 token 参数，不打

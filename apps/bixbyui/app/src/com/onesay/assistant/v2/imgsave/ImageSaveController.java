@@ -250,20 +250,9 @@ final class ImageSaveController {
             dump = fast.xml;
             Log.i(TAG, "[IMGSAVE] 快速读屏 " + fast.ms + "ms");
         } else {
-            ShellExecutor rootSh = new ShellExecutor(mSvc);
-            ShellExecutor.ShellResponse r = rootSh.execute(captureSteps(raw, xml)[0]);
-            if (r.isDown) {
-                finish("存图需要 root 守护，守护现在不可用。", false);
-                return null;
-            }
-            rootSh.execute(captureSteps(raw, xml)[1]);
-            rootSh.execute(captureSteps(raw, xml)[2]);
-            if (com.onesay.assistant.v2.util.PrivateScratch.needsFixup(raw) || com.onesay.assistant.v2.util.PrivateScratch.needsFixup(xml)) {
-                Log.w(TAG, "[IMGSAVE] root 产物 App 读不了（没有原地写），退回属主修正");
-                rootSh.execute(scratchFix(raw, xml, dir) + " echo __DONE");
-            }
-            actOut = r.output;
-            dump = readText(xml);
+            // [mika-route D] root 回退已删（三条 root 命令）：读屏助手不可用就失败
+            finish("存图需要读屏助手，助手现在不可用。", false);
+            return null;
         }
         Capture cap = new Capture();
         String[] act = UiDumpParser.parseResumedActivity(actOut);

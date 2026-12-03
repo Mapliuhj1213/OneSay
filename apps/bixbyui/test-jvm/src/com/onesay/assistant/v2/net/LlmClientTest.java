@@ -1,5 +1,6 @@
 package com.onesay.assistant.v2.net;
 
+import com.onesay.assistant.v2.privacy.Redactor;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpHandler;
 import com.sun.net.httpserver.HttpServer;
@@ -103,6 +104,50 @@ public class LlmClientTest {
         assertNull(LlmResponse.deltaOf(": heartbeat"));
         assertNull(LlmResponse.deltaOf("data: [DONE]"));
         assertTrue(LlmResponse.isDoneLine("data: [DONE]"));
+    }
+
+    // ★ P0-3 / P0-7：发出前脱敏（纯函数版 —— 本沙箱的 Java 回环 HTTP 被拦截，见下注；post/stream 的接线是同一入口）
+    //   注：LoopDiag 实测：本机 HttpServer + HttpURLConnection 回环即报 Invalid Http response；F 批同目录 4 个回环测试
+    //   本就失败，与本次改动无关。网络版断言（lastReq / 流式行恢复）待回环可用时再补。
+    @Test public void redactRequestBodyRedactsSecrets() {
+        Redactor red = new Redactor();
+        String req = "{\"model\":\"m\",\"messages\":[{\"role\":\"user\",\"content\":\"我的手机号 13812345678，邮箱 a@b.com，验证码 123456\"}]}";
+        String safe = LlmClient.redactRequestBody(req, red);
+        assertFalse("手机号不能出手机", safe.contains("13812345678"));
+        assertFalse("邮箱不能出手机", safe.contains("a@b.com"));
+        assertFalse("验证码不能出手机", safe.contains("123456"));
+        assertTrue(safe.contains("[手机号#1]"));
+        assertTrue(safe.contains("[邮箱#1]"));
+        assertTrue(safe.contains("[验证码#1]"));
+        assertEquals("没有 messages 的体原样返回", "{\"x\":1}", LlmClient.redactRequestBody("{\"x\":1}", new Redactor()));
+    }
+
+    // ★ P0-3 / P0-7：Vision 图片块除外 —— text 部分照常脱敏，image_url 部分一字不动
+    @Test public void redactRequestBodyLeavesImageUrlPartsAlone() throws Exception {
+        String req = "{\"model\":\"m\",\"messages\":[{\"role\":\"user\",\"content\":"
+                + "[{\"type\":\"text\",\"text\":\"打我 13812345678\"},{\"type\":\"image_url\",\"image_url\":{\"url\":\"data:image/png;base64,13812345678\"}}]}]}";
+        String safe = LlmClient.redactRequestBody(req, new Redactor());
+        // 注意：org.json 的 toString() 会把 / 写成 \/，所以按解析后的值断言，而不是按原始子串
+        org.json.JSONArray content = new org.json.JSONObject(safe)
+                .getJSONArray("messages").getJSONObject(0).getJSONArray("content");
+        assertEquals("打我 [手机号#1]", content.getJSONObject(0).getString("text"));
+        assertEquals("data:image/png;base64,13812345678",
+                content.getJSONObject(1).getJSONObject("image_url").getString("url"));
+    }
+
+    // ★ P0-3 / P0-7：回来的 content 与 tool_calls arguments 按同一份映射恢复
+    @Test public void restoreResponseRestoresPlaceholders() {
+        Redactor red = new Redactor();
+        LlmClient.redactRequestBody(
+                "{\"messages\":[{\"role\":\"user\",\"content\":\"打 13812345678，邮箱 a@b.com\"}]}", red);
+        LlmResponse r = LlmResponse.parse(200,
+                "{\"choices\":[{\"message\":{\"content\":\"已打给[手机号#1]，抄送[邮箱#1]。\","
+                + "\"tool_calls\":[{\"id\":\"c1\",\"function\":{\"name\":\"phone__call\",\"arguments\":\"{\\\"number\\\":\\\"[手机号#1]\\\"}\"}}]}}]}");
+        assertTrue(r.ok());
+        LlmClient.restoreResponse(r, red);
+        assertEquals("已打给13812345678，抄送a@b.com。", r.content());
+        assertTrue(r.toolCalls().toString().contains("13812345678"));
+        assertFalse(r.toolCalls().toString().contains("[手机号#1]"));
     }
 
     @Test public void streamReadsLinesUntilDone() {

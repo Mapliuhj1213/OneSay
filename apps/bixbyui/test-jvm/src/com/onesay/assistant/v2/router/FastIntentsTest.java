@@ -4,7 +4,6 @@ import com.onesay.assistant.v2.capability.BuiltinCapabilities;
 import com.onesay.assistant.v2.capability.Capability;
 import com.onesay.assistant.v2.capability.CapabilityRegistry;
 import com.onesay.assistant.v2.capability.caps.FastCaps;
-import com.onesay.assistant.v2.executor.ExecProtocol;
 import com.onesay.assistant.v2.executor.backend.RecentsClear;
 import com.onesay.assistant.v2.fastscreen.FsTree;
 
@@ -192,7 +191,9 @@ public class FastIntentsTest {
         t3.nodes.add(d);
         assertNull(RecentsClear.findClearAll(t3));
         assertTrue(RecentsClear.isEmptyRecents(t3));
-        assertTrue(ExecProtocol.isFixedTemplate(RecentsClear.DAEMON_TEMPLATE));
+        // [mika-route D] RecentsClear.DAEMON_TEMPLATE（守护固定模板）已删：清后台改走 keyevent 187 + 助手点「全部清除」
+        assertFalse(src("app/src/com/onesay/assistant/v2/executor/backend/RecentsClear.java").contains("DAEMON_TEMPLATE"));
+        assertTrue(src("app/src/com/onesay/assistant/v2/executor/backend/SysActionBackend.java").contains("input keyevent 187"));
     }
 
     static String src(String rel) throws Exception {
@@ -210,8 +211,8 @@ public class FastIntentsTest {
         String fss = src("app/src/com/onesay/assistant/v2/ui/FloatingSheetService.java");
         assertTrue(fss.contains("CompoundSplitter.seedSubgoals(command)"));
         assertTrue(fss.contains("CompoundSplitter.planHeadline(plan)"));
-        String d = src("tools/kdaemon/exec_daemon.v4.sh");
-        assertTrue(d.contains("'bixby-clear-recents')") && d.contains("clear_recents()"));
+        // [mika-route D] DAEMON_TEMPLATE 已删（见上）：清后台不再经守护模板
+        assertFalse(new File("tools/kdaemon/exec_daemon.v4.sh").exists());
         assertFalse("清空后台绝不打开应用管理", src("app/src/com/onesay/assistant/v2/executor/backend/SysActionBackend.java").contains("APPLICATION_SETTINGS"));
         assertTrue(src("app/assets/agent_prompt.md").contains("绝不为这些去打开「应用管理」"));
         assertTrue(src("app/AndroidManifest.xml").contains("android.permission.ACCESS_NOTIFICATION_POLICY"));

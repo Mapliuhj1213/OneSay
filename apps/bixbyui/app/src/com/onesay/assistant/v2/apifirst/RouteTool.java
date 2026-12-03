@@ -111,8 +111,9 @@ public final class RouteTool {
 
     // ------------------------------------------------------------------ 系统接口参数换算（纯函数，Android 侧照用）
 
-    /** 设置页名字 → android.provider.Settings 的 action 字符串。 */
-    public static String settingsAction(String page) {
+    /** 设置页名字 → android.provider.Settings 的 action 字符串；没有专属页返回 null（不要用通用设置页冒充）。
+     * ★ exec-chain P7：SelfSettingsHooks 的回落用这个——只有真对得上某一页才跳。 */
+    public static String settingsPageAction(String page) {
         String p = page == null ? "" : page.trim().toLowerCase(Locale.ROOT);
         if (p.contains("wifi") || p.contains("无线") || p.contains("wlan")) return "android.settings.WIFI_SETTINGS";
         if (p.contains("bluetooth") || p.contains("蓝牙")) return "android.settings.BLUETOOTH_SETTINGS";
@@ -125,7 +126,13 @@ public final class RouteTool {
         // ★ 1123-dui B22：关于手机 / 我的手机 / 看版本 → 本机信息页（放在 apps 前，别被「app」吃掉）
         if (p.contains("about") || p.contains("device_info") || p.contains("关于") || p.contains("我的手机") || p.contains("本机") || p.contains("版本") || p.contains("手机信息") || p.contains("设备信息")) return "android.settings.DEVICE_INFO_SETTINGS";
         if (p.equals("apps") || p.contains("app") || p.contains("应用")) return "android.settings.APPLICATION_SETTINGS";
-        return "android.settings.SETTINGS";
+        return null;
+    }
+
+    /** 设置页名字 → android.provider.Settings 的 action 字符串（没有专属页就去设置首页）。 */
+    public static String settingsAction(String page) {
+        String a = settingsPageAction(page);
+        return a != null ? a : "android.settings.SETTINGS";
     }
 
     /** 「7:30」「07:30」「7点半」「19点」→ {时, 分}；认不出 → null。 */

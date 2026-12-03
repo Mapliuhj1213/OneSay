@@ -2,8 +2,8 @@
  * Portions derived from Mika (https://github.com/wangzan101/mika), Copyright 2026 wangzan101,
  * licensed under the Apache License, Version 2.0 (see assets/LICENSE-APACHE-2.0.txt and NOTICE).
  * Modified by OneSay: app/cap/phone/a11y/ScreenAccessibility.kt reduced to an Android 8 (API 26) single-display
- * backend in Java 7 — getWindows() instead of windowsOnAllDisplays, screenshots only through the API 30 takeScreenshot when the
- * service declares that capability, no displayId, events are only
+ * backend in Java 7 — getWindows() instead of windowsOnAllDisplays, no displayId, events are only
+ * [mika-route F] 无障碍截图（API 30 takeScreenshot）已删：截屏只走读屏助手（FsCapture）与 Shizuku screencap。
  * time-stamped (never copied or stored); the read produces the same FsTree as the UiAutomation helper so the
  * mika.screen core serves both backends. Upstream: ebb0e44.
  */
@@ -21,6 +21,7 @@ import android.view.accessibility.AccessibilityNodeInfo;
 import android.view.accessibility.AccessibilityWindowInfo;
 
 import com.onesay.assistant.v2.fastscreen.FsTree;
+import com.onesay.assistant.plug.screen.core.ClickFallback;   // ★ exec-chain P9/B3
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -256,6 +257,15 @@ public class A11yBackend extends AccessibilityService {
         return t.windows.isEmpty() ? null : t;
     }
 
+    /** ★ exec-chain P9/B2：节点的动作表转 id 列表（FsTree.canSetText 用；只有 isEditable 为 false 时才调）。 */
+    private static List<Integer> actionIds(AccessibilityNodeInfo n) {
+        List<AccessibilityNodeInfo.AccessibilityAction> acts = n.getActionList();
+        if (acts == null || acts.isEmpty()) return null;
+        List<Integer> ids = new ArrayList<Integer>(acts.size());
+        for (AccessibilityNodeInfo.AccessibilityAction a : acts) if (a != null) ids.add(a.getId());
+        return ids;
+    }
+
     private static void walk(AccessibilityNodeInfo n, int parent, int childIdx, int depth, FsTree t, List<AccessibilityNodeInfo> handles,
                              int maxNodes, long t0, int win) {
         if (n == null) return;
@@ -264,7 +274,10 @@ public class A11yBackend extends AccessibilityService {
             return;
         }
         if (parent >= 0 && !n.isVisibleToUser()) {
-            t.hidden++;   // [exec-1124 B] 只记数，跳过规则不变
+            // ★ exec-chain P9/B1：不可见的非根节点不整枝剪掉——它的子孙可能可见（Mika 的口径：返回子孙）。
+            // 子孙挂到祖父节点上（parent 不变，childIdx 仍是它在原父节点里的下标）；这个不可见节点本身不进树，只记数。
+            t.hidden++;
+            for (int i = 0; i < n.getChildCount(); i++) walk(n.getChild(i), parent, i, depth + 1, t, handles, maxNodes, t0, win);
             return;
         }
         FsTree.Node x = new FsTree.Node();
@@ -287,6 +300,7 @@ public class A11yBackend extends AccessibilityService {
         if (n.isClickable()) f |= FsTree.F_CLICK;
         if (n.isLongClickable()) f |= FsTree.F_LONG;
         if (n.isEditable()) f |= FsTree.F_EDIT;
+        else if (FsTree.canSetText(false, actionIds(n))) f |= FsTree.F_EDIT;   // ★ exec-chain P9/B2：动作表里有 ACTION_SET_TEXT 也算可输入
         if (n.isScrollable()) f |= FsTree.F_SCROLL;
         if (n.isCheckable()) f |= FsTree.F_CHECKABLE;
         if (n.isChecked()) f |= FsTree.F_CHECKED;
@@ -428,13 +442,43 @@ public class A11yBackend extends AccessibilityService {
                 l = mNodes;
             }
         }
-        AccessibilityNodeInfo best = null;
-        long bestArea = Long.MAX_VALUE;
+        // ★ exec-chain P9/B3：用 ClickFallback 纯函数挑——面积/高度上限、排除滚动容器与 WebView、面积最小中心最近
+        List<ClickFallback.Cand> cands = new ArrayList<ClickFallback.Cand>();
+        List<AccessibilityNodeInfo> nodes = new ArrayList<AccessibilityNodeInfo>();
+        int sw = 1080, sh = 2220;
         Rect r = new Rect();
         for (AccessibilityNodeInfo n : l) {
             if (n == null) continue;
             if (wantEditable && !n.isEditable()) continue;
             if (wantScrollable && !n.isScrollable()) continue;
+            n.getBoundsInScreen(r);
+            if (r.right > sw) sw = r.right;
+            if (r.bottom > sh) sh = r.bottom;
+            ClickFallback.Cand c = new ClickFallback.Cand(r.left, r.top, r.right, r.bottom);
+            String cn = n.getClassName() == null ? "" : n.getClassName().toString();
+            c.webView = cn.contains("WebView");
+            c.scrollable = !wantScrollable && n.isScrollable();
+            cands.add(c);
+            nodes.add(n);
+        }
+        int best = ClickFallback.pick(cands, x, y, sw, sh);
+        if (best < 0) return null;
+        AccessibilityNodeInfo picked = nodes.get(best);
+        if (!picked.refresh()) return null;
+        return picked;
+    }
+
+    /** (x,y) 处最小的节点是不是对外/不可逆动作（名字或资源 id）——手势第二通道的拦路检查。 */
+    private boolean outwardAt(int x, int y) {
+        List<AccessibilityNodeInfo> l;
+        synchronized (mLock) {
+            l = mNodes;
+        }
+        AccessibilityNodeInfo best = null;
+        long bestArea = Long.MAX_VALUE;
+        Rect r = new Rect();
+        for (AccessibilityNodeInfo n : l) {
+            if (n == null) continue;
             n.getBoundsInScreen(r);
             if (!r.contains(x, y)) continue;
             long a = (long) r.width() * r.height();
@@ -443,8 +487,31 @@ public class A11yBackend extends AccessibilityService {
                 best = n;
             }
         }
-        if (best != null && !best.refresh()) return null;
-        return best;
+        if (best == null) return false;
+        String rid = best.getViewIdResourceName();
+        return ClickFallback.mayBeOutward(nodeName(best), rid == null ? "" : rid);
+    }
+
+    /** 节点名字：自己的文字/描述；都没有就拼子孙的（可点容器常没名字）。 */
+    private static String nodeName(AccessibilityNodeInfo n) {
+        CharSequence t = n.getText(), d = n.getContentDescription();
+        String s = ((t == null ? "" : t.toString()) + (d == null ? "" : d.toString())).trim();
+        if (s.length() > 0) return s;
+        StringBuilder b = new StringBuilder();
+        collectNames(n, b, 0);
+        return b.toString();
+    }
+
+    private static void collectNames(AccessibilityNodeInfo n, StringBuilder b, int depth) {
+        if (n == null || depth > 4 || b.length() > 60) return;
+        for (int i = 0; i < n.getChildCount(); i++) {
+            AccessibilityNodeInfo ch = n.getChild(i);
+            if (ch == null) continue;
+            CharSequence t = ch.getText(), d = ch.getContentDescription();
+            if (t != null) b.append(t);
+            if (d != null) b.append(d);
+            collectNames(ch, b, depth + 1);
+        }
     }
 
     /** (x,y) 处节点或 ≤ 8 层可点祖先 ACTION_CLICK（不做手势）。 */
@@ -460,7 +527,10 @@ public class A11yBackend extends AccessibilityService {
 
     /** 节点点击不行就 dispatchGesture 点按。 */
     public boolean clickAt(int x, int y) {
-        return clickNodeAt(x, y) || gestureTap(x, y);
+        if (clickNodeAt(x, y)) return true;
+        // ★ exec-chain P9/B3：手势是第二条通道——(x,y) 处是发送/提交/付款/删除/确认或开关类时别再点一次（会重复发起或把刚打开的关回去）
+        if (outwardAt(x, y)) return false;
+        return gestureTap(x, y);
     }
 
     public boolean longPressAt(int x, int y, int ms) {
@@ -528,70 +598,6 @@ public class A11yBackend extends AccessibilityService {
         if (android.os.Build.VERSION.SDK_INT < 30) return false;
         AccessibilityNodeInfo n = focusedInput();
         return n != null && n.performAction(ACTION_IME_ENTER);
-    }
-
-    /** android.accessibilityservice.AccessibilityServiceInfo.CAPABILITY_CAN_TAKE_SCREENSHOT（API 30）。 */
-    static final int CAPABILITY_CAN_TAKE_SCREENSHOT = 0x80;
-
-    /** 能不能用无障碍截图（API 30+，且服务配置声明了 canTakeScreenshot）。 */
-    public boolean canTakeScreenshot() {
-        try {
-            AccessibilityServiceInfo i = getServiceInfo();
-            return android.os.Build.VERSION.SDK_INT >= 30 && i != null && (i.getCapabilities() & CAPABILITY_CAN_TAKE_SCREENSHOT) != 0;
-        } catch (Throwable t) {
-            return false;
-        }
-    }
-
-    /**
-     * ★ a11y-1118：无障碍截图（API 30 takeScreenshot，按反射调用，本工程按 API 28 编译）写成 PNG。
-     * 没有截图能力 / 失败返回 false（调用方走别的截图路径）。最多等 timeoutMs。
-     */
-    public boolean screenshotTo(java.io.File out, long timeoutMs) {
-        if (!canTakeScreenshot() || out == null) return false;
-        try {
-            final Class<?> cbCls = Class.forName("android.accessibilityservice.AccessibilityService$TakeScreenshotCallback");
-            final Object[] result = new Object[1];
-            final CountDownLatch l = new CountDownLatch(1);
-            Object cb = java.lang.reflect.Proxy.newProxyInstance(cbCls.getClassLoader(), new Class<?>[]{cbCls}, new java.lang.reflect.InvocationHandler() {
-                @Override public Object invoke(Object proxy, java.lang.reflect.Method m, Object[] args) {
-                    if ("onSuccess".equals(m.getName()) && args != null && args.length == 1) result[0] = args[0];
-                    if ("onSuccess".equals(m.getName()) || "onFailure".equals(m.getName())) l.countDown();
-                    return null;
-                }
-            });
-            java.util.concurrent.Executor ex = new java.util.concurrent.Executor() {
-                @Override public void execute(Runnable r) {
-                    r.run();
-                }
-            };
-            AccessibilityService.class.getMethod("takeScreenshot", int.class, java.util.concurrent.Executor.class, cbCls).invoke(this, 0, ex, cb);
-            if (!l.await(timeoutMs, TimeUnit.MILLISECONDS) || result[0] == null) return false;
-            Object shot = result[0];
-            Object hb = shot.getClass().getMethod("getHardwareBuffer").invoke(shot);
-            Object cs = shot.getClass().getMethod("getColorSpace").invoke(shot);
-            android.graphics.Bitmap hw = (android.graphics.Bitmap) android.graphics.Bitmap.class
-                    .getMethod("wrapHardwareBuffer", hb.getClass(), android.graphics.ColorSpace.class).invoke(null, hb, cs);
-            try {
-                hb.getClass().getMethod("close").invoke(hb);
-            } catch (Throwable ignored) {
-            }
-            if (hw == null) return false;
-            android.graphics.Bitmap sw = hw.copy(android.graphics.Bitmap.Config.ARGB_8888, false);
-            hw.recycle();
-            if (sw == null) return false;
-            java.io.FileOutputStream o = new java.io.FileOutputStream(out);
-            try {
-                sw.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, o);
-            } finally {
-                o.close();
-                sw.recycle();
-            }
-            return out.length() > 1024;
-        } catch (Throwable t) {
-            android.util.Log.w("A11yBackend", "[A11Y] 无障碍截图失败: " + t.getClass().getSimpleName());
-            return false;
-        }
     }
 
     public boolean globalBack() {

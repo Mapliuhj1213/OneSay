@@ -54,7 +54,7 @@ public final class MikaExec {
     static final OutwardPacing PACING = new OutwardPacing(new Random());
 
     public final Flags f;
-    final OperationGuards guards = new OperationGuards(null);
+    final OperationGuards guards = new OperationGuards(30);   // ★ exec-chain P2：手机任务 30 步预算；状态兜圈梯子到顶就停（6 圈 / 10 次同态 / 24 动作无新状态）
     final StuckAdvice advice = new StuckAdvice();
     /** 守卫叫停时给用户看的原因（StopRules）；null = 接着做。 */
     public String stopReason;
@@ -117,6 +117,7 @@ public final class MikaExec {
     public UiTree build(FsTree t, UiTree.Ids ids, int screenW, int screenH) {
         int w = screenW > 0 ? screenW : 1080, h = screenH > 0 ? screenH : 2220;
         List<UiWindow> ws = windows(t);
+        java.util.List<java.util.List<Integer>> kids = null;   // ★ exec-chain P5：标题/摘要拆分用的子节点表（懒建）
         ScreenSnapshot port = ScreenReader.read("port", ws, w, h, new ScreenReader.Options().skip(f.selfPrefix));
         port.truncated = t.truncated;
         port.ime = t.ime;
@@ -145,6 +146,15 @@ public final class MikaExec {
             el.src = e.src;
             el.node = e.src;   // ★ a11y-labels：B1 的句柄就是助手树下标
             FsTree.Node x = e.src >= 0 && e.src < t.nodes.size() ? t.nodes.get(e.src) : null;
+            if (x != null) {
+                el.text = x.text;
+                el.desc = x.desc;
+                // ★ exec-chain P5：标题/摘要拆分（设置 tile）
+                if (kids == null) kids = kidsOf(t);
+                String[] ts = UiTree.titleSummary(t, kids, e.src);
+                el.title = ts[0];
+                el.summary = ts[1];
+            }
             el.rid = x != null ? UiTree.shortRid(x.rid) : (e.resourceId == null ? "" : e.resourceId);
             el.cls = x != null ? x.shortCls() : e.role;
             if (x != null) {
@@ -175,6 +185,18 @@ public final class MikaExec {
         u.mikaQuality = TreeQuality.of(model)[0];
         u.mikaJson = ScreenJson.observe(model, f.maxChars).toString();
         return u;
+    }
+
+    /** 按 parent 链建子节点表（标题/摘要拆分用）。 */
+    static java.util.List<java.util.List<Integer>> kidsOf(FsTree t) {
+        int n = t.nodes.size();
+        java.util.List<java.util.List<Integer>> kids = new java.util.ArrayList<java.util.List<Integer>>(n);
+        for (int i = 0; i < n; i++) kids.add(new java.util.ArrayList<Integer>());
+        for (int i = 0; i < n; i++) {
+            int p = t.nodes.get(i).parent;
+            if (p >= 0 && p < n) kids.get(p).add(i);
+        }
+        return kids;
     }
 
     // ------------------------------------------------------------------ 一步之后
@@ -247,7 +269,7 @@ public final class MikaExec {
         if (!f.actgate || cur == null) return null;
         UiTree.El e = SensitiveGuard.target(s, cur);   // ★ sec-audit-1118 S2：坐标点也找到元素再判
         if (e == null) return null;
-        RiskGate.Irrev hit = RiskGate.detect(s.op, e.label, e.rid, e.edit);
+        RiskGate.Irrev hit = RiskGate.detect(s.op, e.label, e.rid, e.edit, s.enter);   // ★ P0-1：type + enter 也过 RiskGate
         if (hit == null) return null;
         List<String> texts = new ArrayList<String>();
         for (UiTree.El x : cur.els) texts.add(x.label);
@@ -263,7 +285,7 @@ public final class MikaExec {
         if (!f.pacing || cur == null) return null;
         UiTree.El e = SensitiveGuard.target(s, cur);   // ★ sec-audit-1118 S2：坐标点也找到元素再判
         if (e == null) return null;
-        return RiskGate.detect(s.op, e.label, e.rid, e.edit) == null ? null : OutwardPacing.siteOf(cur.pkg, false);
+        return RiskGate.detect(s.op, e.label, e.rid, e.edit, s.enter) == null ? null : OutwardPacing.siteOf(cur.pkg, false);
     }
 
     public long paceWait(String site, long now) {

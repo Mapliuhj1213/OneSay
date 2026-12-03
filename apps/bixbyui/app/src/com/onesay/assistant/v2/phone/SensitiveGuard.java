@@ -113,12 +113,34 @@ public final class SensitiveGuard {
         UiTree.El e = target(s, screen);   // ★ sec-audit-1118 S2：坐标点同样判
         if (s.op.equals("type")) {
             if (e != null && (e.password || SECRET_FIELD.matcher(e.rid + " " + e.label).find())) return "要往密码 / 验证码框里填写";
+            // ★ P0-1：type + enter = 输入完直接回车提交 —— 聊天框里这就是发送（以前 check() 看不到这个回车，
+            //   RiskGate 也不认 type，两道闸同时失明）；搜索框回车 = 查东西，照旧放行。
+            if (s.enter && !isSearchBox(e)) return "输入后按回车可能直接发出去（发送 / 提交）";
             return null;
         }
-        if (s.op.equals("key") && "enter".equals(s.key)) return null;   // 回车提交搜索：常见、无外部影响；发送类在按钮上拦
+        if (s.op.equals("key") && "enter".equals(s.key)) {
+            // ★ P0-1：单独按回车也不再无条件放行 —— 焦点在非搜索输入框上时，回车可能直接发出去；
+            //   没有焦点框 / 搜索框回车 = 查东西，照旧放行。
+            UiTree.El f = focusedEdit(screen);
+            if (f == null || isSearchBox(f)) return null;
+            return "在输入框里按回车可能直接发出去（发送 / 提交）";
+        }
         if (!(s.op.equals("tap") || s.op.equals("long"))) return null;
         if (e == null) return null;
         return checkElement(e);
+    }
+
+    /** 输入框是不是搜索框（名字 / 资源 id 带搜索 / 查找 / search）：搜索框回车 = 查东西，不是对外发。 */
+    static boolean isSearchBox(UiTree.El e) {
+        if (e == null) return false;
+        return RiskLabel.SEARCHY.matcher(e.label + " " + e.rid).find();
+    }
+
+    /** 当前焦点所在的输入框（没有返回 null）。 */
+    static UiTree.El focusedEdit(UiTree screen) {
+        if (screen == null) return null;
+        for (UiTree.El x : screen.els) if (x != null && x.focused && x.edit) return x;
+        return null;
     }
 
     /** 单个元素会不会是「提交」类按钮。 */
@@ -135,7 +157,12 @@ public final class SensitiveGuard {
         boolean ridCommit = rid.length() > 0 && RID_COMMIT.matcher(rid).find() && !RID_NAV.matcher(rid).find();
         if (name.length() == 0 && !ridCommit) return null;
         if (e.check) return null;                       // 开关：切换设置，不是提交
-        if (name.length() > 0 && (softStrict ? isNavigationShort(name) : isNavigation(name))) {
+        // ★ P0-2：超长（>10 字）本身不再是导航豁免 —— 可点的长按钮（如「确认支付 ¥299 立即购买」，类是 TextView / ViewGroup
+        //   也能点）要按提交词判；名词连接 / 名词收尾（设置 / 管理 / …）仍是导航豁免（「支付管理」这类设置入口不拦）。
+        //   不可点的长文字（说明文字）照旧按导航放行。
+        boolean nav = softStrict ? isNavigationShort(name)
+                : (isNavigationShort(name) || (name.replace(" ", "").length() > MAX_BUTTON_LEN && !e.click));
+        if (name.length() > 0 && nav) {
             // ★ fast-screen-v3：导航放行有两个例外 ——
             //   ① 资源 id 含 send/pay/submit/confirm/login/verify/delete → 无论文字多长都拦；
             //   ② 节点是可点击的 Button 类 → 不当导航条目，照常按提交动词判（多长都一样）。

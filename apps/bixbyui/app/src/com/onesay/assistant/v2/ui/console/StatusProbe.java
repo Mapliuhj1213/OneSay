@@ -9,8 +9,6 @@ import android.os.Looper;
 import android.os.PowerManager;
 import android.provider.Settings;
 
-import com.onesay.assistant.v2.executor.ShellExecutor;
-import com.onesay.assistant.v2.executor.UnifiedExecutor;
 import com.onesay.assistant.v2.router.L2LLMCompiler;
 
 /**
@@ -63,14 +61,6 @@ public final class StatusProbe {
             @Override public void run() {
                 local(app, compiler, s);
                 post(h, l, s, finished);
-                ShellExecutor exec = null;
-                try {
-                    exec = UnifiedExecutor.getInstance(app).getShellExecutor();
-                    ShellExecutor.ShellResponse r = exec.execute("echo OK");
-                    s.rootOk = r.isSuccess() && "OK".equals(r.output.trim());
-                } catch (Throwable t) {
-                    s.rootOk = Boolean.FALSE;
-                }
                 try {   // ★ priv-llm：「Shizuku 特权」（插件关 = null）
                     s.shizukuOk = com.onesay.assistant.v2.platform.ExecBackendHost.shizukuReady(app);
                 } catch (Throwable t) {
@@ -98,11 +88,6 @@ public final class StatusProbe {
                         l.onStatus(c);
                     }
                 });
-                // ★ refactor/oss：状态卡先出，再把 root 通道状态交给设备能力探测（只读，异常吞掉，不影响状态卡）
-                try {
-                    com.onesay.assistant.v2.platform.DeviceCapabilityProbe.onStatus(app, c.rootOk);
-                } catch (Throwable ignored) {
-                }
             }
         });
     }
@@ -158,12 +143,6 @@ public final class StatusProbe {
         }
         s.batteryWhitelisted = batteryWhitelisted(app);
         s.micPermission = app.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED;
-        try {
-            com.onesay.assistant.v2.asr.SpeakerVerifier sv = com.onesay.assistant.v2.asr.SpeakerVerifier.get(app);
-            s.voiceprint = sv.isAvailable() ? Boolean.valueOf(sv.hasName("owner")) : null;
-        } catch (Throwable t) {
-            s.voiceprint = null;
-        }
         perms(app, s);
     }
 
@@ -272,7 +251,6 @@ public final class StatusProbe {
         b.wakeRunning = a.wakeRunning;
         b.micReady = a.micReady;
         b.paused = a.paused;
-        b.rootOk = a.rootOk;
         b.shizukuOk = a.shizukuOk;
         b.llmConfigured = a.llmConfigured;
         b.visionModel = a.visionModel;
@@ -280,7 +258,6 @@ public final class StatusProbe {
         b.overlayOk = a.overlayOk;
         b.islandEnabled = a.islandEnabled;
         b.batteryWhitelisted = a.batteryWhitelisted;
-        b.voiceprint = a.voiceprint;
         b.micPermission = a.micPermission;
         b.asrKeyInvalid = a.asrKeyInvalid;
         b.shizukuInstalled = a.shizukuInstalled;

@@ -15,7 +15,8 @@ import java.util.Arrays;
 import java.util.List;
 
 /**
- * [exec-1124 C] 按动作选后端（路线判定 × 各动作顺序）、打开应用后核对前台、接线守卫（root 路径不退步）。
+ * [exec-1124 C] 按动作选后端（路线判定 × 各动作顺序）、打开应用后核对前台、接线守卫（只有助手时原路径不退步）。
+ * [mika-route D] HELPER_ROOT（root 守护拉起的助手）已删：只剩 Shizuku 助手 + 无障碍。
  */
 public class ExecRoute1124Test {
 
@@ -23,34 +24,29 @@ public class ExecRoute1124Test {
 
     @Test
     public void routeTable() {
-        // helperOk, helperRoot, a11yConnected, killed
-        assertEquals(Route.HELPER_ROOT, A11yState.route(true, true, true, false));
-        assertEquals(Route.HELPER_ROOT, A11yState.route(true, true, false, false));
-        assertEquals(Route.A11Y_FIRST, A11yState.route(true, false, true, false));
-        assertEquals("无障碍被开发者关掉不算在", Route.HELPER, A11yState.route(true, false, true, true));
-        assertEquals(Route.HELPER, A11yState.route(true, false, false, false));
-        assertEquals(Route.A11Y_ONLY, A11yState.route(false, false, true, false));
-        assertEquals(Route.A11Y_ONLY, A11yState.route(false, true, true, false));
-        assertEquals(Route.NONE, A11yState.route(false, false, true, true));
-        assertEquals(Route.NONE, A11yState.route(false, false, false, false));
+        // helperOk, a11yConnected, killed — [mika-route D] helperRoot 参数已删
+        assertEquals(Route.A11Y_FIRST, A11yState.route(true, true, false));
+        assertEquals("无障碍被开发者关掉不算在", Route.HELPER, A11yState.route(true, true, true));
+        assertEquals(Route.HELPER, A11yState.route(true, false, false));
+        assertEquals(Route.A11Y_ONLY, A11yState.route(false, true, false));
+        assertEquals(Route.NONE, A11yState.route(false, true, true));
+        assertEquals(Route.NONE, A11yState.route(false, false, false));
     }
 
     @Test
     public void choiceCarriesRouteButBackendUnchanged() {
-        A11yState.Choice c = A11yState.choose(true, false, true, true, false, "");
+        A11yState.Choice c = A11yState.choose(true, true, true, false, "");
         assertEquals("调用方只看 backend != NONE，助手在时 backend 仍是 HELPER", A11yState.Backend.HELPER, c.backend);
         assertEquals(Route.A11Y_FIRST, c.route);
-        c = A11yState.choose(true, true, true, true, false, "");
-        assertEquals(Route.HELPER_ROOT, c.route);
-        c = A11yState.choose(false, false, true, true, false, "x");
+        c = A11yState.choose(true, false, false, false, "");
+        assertEquals(Route.HELPER, c.route);
+        c = A11yState.choose(false, true, true, false, "x");
         assertEquals(A11yState.Backend.A11Y, c.backend);
         assertEquals(Route.A11Y_ONLY, c.route);
-        c = A11yState.choose(false, false, false, true, false, "x");
+        c = A11yState.choose(false, false, true, false, "x");
         assertEquals(A11yState.Backend.NONE, c.backend);
         assertEquals(Route.NONE, c.route);
         assertTrue(c.offerA11ySettings);
-        // 旧的五参数版本照旧
-        assertEquals(A11yState.Backend.HELPER, A11yState.choose(true, true, true, false, "").backend);
     }
 
     // ------------------------------------------------------------------ 点按顺序
@@ -60,12 +56,11 @@ public class ExecRoute1124Test {
         assertEquals(Arrays.asList(ActionRoute.A11Y_NODE, ActionRoute.HELPER_NODE, ActionRoute.A11Y_GESTURE, ActionRoute.HELPER_INJECT),
                 Arrays.asList(ActionRoute.tap(Route.A11Y_FIRST)));
         assertEquals(Arrays.asList(ActionRoute.A11Y_NODE, ActionRoute.A11Y_GESTURE), Arrays.asList(ActionRoute.tap(Route.A11Y_ONLY)));
-        assertEquals("root 路径保持原样", Arrays.asList(ActionRoute.HELPER_NODE, ActionRoute.HELPER_INJECT), Arrays.asList(ActionRoute.tap(Route.HELPER_ROOT)));
         assertEquals(Arrays.asList(ActionRoute.HELPER_NODE, ActionRoute.HELPER_INJECT), Arrays.asList(ActionRoute.tap(Route.HELPER)));
         assertEquals(0, ActionRoute.tap(Route.NONE).length);
         assertEquals(0, ActionRoute.tap(null).length);
         assertTrue(ActionRoute.tapUses(Route.A11Y_FIRST, ActionRoute.A11Y_GESTURE));
-        assertFalse("root 不往中间插无障碍手势", ActionRoute.tapUses(Route.HELPER_ROOT, ActionRoute.A11Y_GESTURE));
+        assertFalse("只有助手时不往中间插无障碍手势", ActionRoute.tapUses(Route.HELPER, ActionRoute.A11Y_GESTURE));
         // 节点点击总在手势前，手势总在注入前
         for (Route r : Route.values()) {
             List<String> o = Arrays.asList(ActionRoute.tap(r));
@@ -79,7 +74,6 @@ public class ExecRoute1124Test {
     @Test
     public void wholeOrders() {
         assertEquals(Arrays.asList(ActionRoute.A11Y, ActionRoute.HELPER), Arrays.asList(ActionRoute.whole(Route.A11Y_FIRST)));
-        assertEquals(Arrays.asList(ActionRoute.HELPER), Arrays.asList(ActionRoute.whole(Route.HELPER_ROOT)));
         assertEquals(Arrays.asList(ActionRoute.HELPER), Arrays.asList(ActionRoute.whole(Route.HELPER)));
         assertEquals(Arrays.asList(ActionRoute.A11Y), Arrays.asList(ActionRoute.whole(Route.A11Y_ONLY)));
         assertEquals(0, ActionRoute.whole(Route.NONE).length);
@@ -123,13 +117,13 @@ public class ExecRoute1124Test {
     public void keyOrders() {
         assertEquals("两者都在：返回先用全局动作", Arrays.asList(ActionRoute.A11Y_GLOBAL, ActionRoute.HELPER_KEY),
                 Arrays.asList(ActionRoute.key(Route.A11Y_FIRST, true, "back")));
-        assertEquals("root 也一样：无障碍连着就先全局动作（不再只看 b2Ready）", Arrays.asList(ActionRoute.A11Y_GLOBAL, ActionRoute.HELPER_KEY),
-                Arrays.asList(ActionRoute.key(Route.HELPER_ROOT, true, "home")));
-        assertEquals("root、无障碍没开：只有助手按键（原样）", Arrays.asList(ActionRoute.HELPER_KEY), Arrays.asList(ActionRoute.key(Route.HELPER_ROOT, false, "back")));
+        assertEquals("只有助手也一样：无障碍连着就先全局动作（不再只看 b2Ready）", Arrays.asList(ActionRoute.A11Y_GLOBAL, ActionRoute.HELPER_KEY),
+                Arrays.asList(ActionRoute.key(Route.HELPER, true, "home")));
+        assertEquals("只有助手、无障碍没开：只有助手按键（原样）", Arrays.asList(ActionRoute.HELPER_KEY), Arrays.asList(ActionRoute.key(Route.HELPER, false, "back")));
         assertEquals(Arrays.asList(ActionRoute.HELPER_KEY), Arrays.asList(ActionRoute.key(Route.HELPER, false, "home")));
         assertEquals(Arrays.asList(ActionRoute.A11Y_GLOBAL), Arrays.asList(ActionRoute.key(Route.A11Y_ONLY, false, "back")));
         assertEquals(Arrays.asList(ActionRoute.HELPER_KEY, ActionRoute.A11Y_IME), Arrays.asList(ActionRoute.key(Route.A11Y_FIRST, true, "enter")));
-        assertEquals(Arrays.asList(ActionRoute.HELPER_KEY, ActionRoute.A11Y_IME), Arrays.asList(ActionRoute.key(Route.HELPER_ROOT, true, "search")));
+        assertEquals(Arrays.asList(ActionRoute.HELPER_KEY, ActionRoute.A11Y_IME), Arrays.asList(ActionRoute.key(Route.HELPER, true, "search")));
         assertEquals(Arrays.asList(ActionRoute.A11Y_IME), Arrays.asList(ActionRoute.key(Route.A11Y_ONLY, true, "enter")));
         assertEquals(Arrays.asList(ActionRoute.HELPER_KEY), Arrays.asList(ActionRoute.key(Route.A11Y_FIRST, true, "delete")));
         assertEquals("只有无障碍时删除键做不了", 0, ActionRoute.key(Route.A11Y_ONLY, true, "delete").length);
@@ -281,7 +275,8 @@ public class ExecRoute1124Test {
     public void driverWiring() throws Exception {
         String d = src("phone/FastScreenDriver.java");
         String cb = body(d, "public com.onesay.assistant.v2.a11y.A11yState.Choice chooseBackend()");
-        assertTrue(cb.contains("mFs.rootHelper()") && cb.contains("mRoute = c.route"));
+        assertTrue("chooseBackend 不再传 root 一档", cb.contains("A11yState.choose(helperOk, connected, inSettings, killed, mFs.lastError())") && cb.contains("mRoute = c.route"));
+        assertFalse(cb.contains("rootHelper()"));
         String key = body(d, "@Override public boolean key(String key)");
         assertTrue("按键按路线表走", key.contains("ActionRoute.key(route(), a != null, key)"));
         assertFalse("返回 / 主页不再只在 b2Ready 时用全局动作", key.contains("b2Ready()"));
@@ -289,7 +284,7 @@ public class ExecRoute1124Test {
         assertTrue("两者都在时也用无障碍手势", gt.contains("a11yLead() ? lead()"));
         String tap = body(d, "@Override public boolean tap(final UiTree.El e)");
         assertTrue(tap.contains("if (a11yLead() || (mk(1) && mLastB2)) return tapA11yVerified(e);"));
-        assertTrue("root / 只有助手的原路径还在", tap.contains("if (mFs.click(e.cx(), e.cy()))") && tap.contains("return injectTap(e.cx(), e.cy());"));
+        assertTrue("只有助手的原路径还在", tap.contains("if (mFs.click(e.cx(), e.cy()))") && tap.contains("return injectTap(e.cx(), e.cy());"));
         String inj = body(d, "public boolean injectTap(int x, int y)");
         assertTrue("助手注入仍是最后一级", inj.contains("return mFs.tap(x, y);"));
         String launch = body(d, "@Override public boolean launch(String pkg)");
@@ -299,7 +294,8 @@ public class ExecRoute1124Test {
         String lead = body(d, "private com.onesay.assistant.v2.a11y.A11yBackend lead()");
         assertTrue("设置里关了就不每步白等", lead.contains("enabledInSettings(mApp)"));
         String fs = src("fastscreen/FastScreen.java");
-        assertTrue(fs.contains("public boolean rootHelper()") && fs.contains("mPeerUid = peer;") && fs.contains("mPeerUid = 2000;"));
+        assertTrue("rootHelper 恒 false，Shizuku 助手仍记 uid 2000", fs.contains("public boolean rootHelper()") && fs.contains("mPeerUid = 2000;"));
+        assertFalse(fs.contains("mPeerUid = peer;"));
         String pa = src("phone/PhoneAgent.java");
         assertTrue(pa.contains("String lastLaunchNote();") && pa.contains("\"打不开 \" + pkg + \"：\" + why"));   // [chat-1124] 打开收进 openApp（先解析名字再核对）
         assertTrue(src("phone/PhoneHooks.java").contains("return d.lastLaunchNote();"));

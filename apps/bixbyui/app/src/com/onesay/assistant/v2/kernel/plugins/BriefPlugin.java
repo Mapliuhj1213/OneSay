@@ -64,7 +64,7 @@ public final class BriefPlugin extends FeaturePlugin {
         return new com.onesay.assistant.v2.router.Invocation("ask.reply", args, 1.0, com.onesay.assistant.v2.router.Invocation.RouteSource.L0_RULE, raw);
     }
 
-    /** 执行阶段（每个调用对象只做一次）：重新按当前简报状态解析，再 root 广播给 v2。返回 true = 做了。 */
+    /** 执行阶段（每个调用对象只做一次）：重新按当前简报状态解析。[mika-route D] root 广播已删，控制暂停：只改回话告诉用户，返回 true = 已认领。 */
     static boolean applyEffect(Context ctx, com.onesay.assistant.v2.router.Invocation inv) {
         if (inv == null || inv.args == null || !"ask.reply".equals(inv.sign) || !inv.args.optBoolean("brief_effect", false)) return false;
         if (inv.args.optBoolean("brief_done", false)) return false;
@@ -77,7 +77,11 @@ public final class BriefPlugin extends FeaturePlugin {
         if (p.cmd == com.onesay.assistant.v2.brief.BriefControl.Cmd.DETAIL) {
             com.onesay.assistant.v2.brief.BriefIsland.markDetailRequested(System.currentTimeMillis());
         }
-        com.onesay.assistant.v2.brief.BriefRemote.send(ctx, p.cmd, p.index);
+        // [mika-route D] 时钟侧控制已暂停（伴侣接口未落地）：不谎称已执行，改回话明说
+        try {
+            inv.args.put("text", "简报语音控制已暂停（Mika 路线，伴侣接口还没接好），这次没发给时钟；岛上的停止仍可用。");
+        } catch (Exception ignored) {
+        }
         return true;
     }
 

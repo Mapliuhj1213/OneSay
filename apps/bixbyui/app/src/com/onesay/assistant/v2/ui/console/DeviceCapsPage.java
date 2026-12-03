@@ -34,7 +34,7 @@ final class DeviceCapsPage extends Console.BuiltPage {
 
     /**
      * ★ settings-diag-1124：一页拆成两页，不再在两个入口看到同一堆东西。
-     * MODE_WAKE =「基础设置 › 唤起方式」（唤起入口 + 按键唤醒细项 + 我的唤醒词）；
+     * MODE_WAKE =「基础设置 › 唤起方式」（唤起入口 + 按键唤醒细项）；[mika-route F]「我的唤醒词」已随 KWS 下线删除。
      * MODE_DEVICE =「高级 › 设备能力与执行后端」（机型、执行后端、隐私与外部请求、功能在这台手机上能不能用）。
      */
     static final int MODE_WAKE = 1, MODE_DEVICE = 2;
@@ -133,11 +133,11 @@ final class DeviceCapsPage extends Console.BuiltPage {
      * 唤起入口（EntryTrigger 注册表）：每个入口一行开关。
      * ★ settings-diag-1124：开关反映真实状态、写明还差哪步 —— 和聊天里「为什么 X 用不了」读的是同一份清单（SelfCatalog / SelfSettingsEngine）：
      * <ul>
-     *   <li>缺的是自己能补的（麦克风、无障碍、默认助理、填唤醒词）→ 开关不置灰，下面紧跟一行「去打开 …」；</li>
-     *   <li>缺的是这台手机补不上的（处理器、没放唤醒词模型）且现在关着 → 开关置灰，写明原因；</li>
+     *   <li>缺的是自己能补的（麦克风、无障碍、默认助理）→ 开关不置灰，下面紧跟一行「去打开 …」；</li>
+     *   <li>缺的是这台手机补不上的（处理器）且现在关着 → 开关置灰，写明原因；</li>
      *   <li>默认助理入口：开关开着但 OneSay 还不是默认助理 → 写「开着，但还差一步」，「设为默认助理」就放在它下面（以前在高级页，和这里对不上）。</li>
      * </ul>
-     * 本地唤醒词的开关和「我的唤醒词」合在这一组（以前另有一组「启用本地唤醒词」，和这里是同一个开关）。
+     * [mika-route F] 本地唤醒词一行已随 KWS 下线删除。
      */
     private void addEntries(LinearLayout parent) {
         final ConsoleKit k = c.kit;
@@ -161,17 +161,6 @@ final class DeviceCapsPage extends Console.BuiltPage {
             if (row != null) {
                 for (final com.onesay.assistant.v2.selfset.SelfCatalog.Need n : row.missing) {
                     if (!n.fixable || n.target == com.onesay.assistant.v2.selfset.SelfCatalog.Target.NONE) continue;
-                    if (n.target == com.onesay.assistant.v2.selfset.SelfCatalog.Target.PAGE_WAKE) continue;   // 填唤醒词就在下面一行
-                    if (com.onesay.assistant.v2.selfset.SelfCatalog.N_ASSIST.equals(n.id)) {
-                        final Boolean isDef = com.onesay.assistant.v2.assist.AssistRoleHost.isDefault(c.act);
-                        k.actionRow(g, com.onesay.assistant.v2.assist.AssistRole.ROW_TITLE, com.onesay.assistant.v2.assist.AssistRole.rowSub(isDef),
-                                com.onesay.assistant.v2.assist.AssistRole.rowAction(isDef), new Runnable() {
-                            @Override public void run() {
-                                c.openAssistRole();
-                            }
-                        });
-                        continue;
-                    }
                     k.actionRow(g, "去打开" + n.title, n.how, "去打开", new Runnable() {
                         @Override public void run() {
                             if (!com.onesay.assistant.v2.selfset.SelfSettingsAndroid.open(c.act, n.target)) c.toast("没能打开，请到系统设置里找一下");
@@ -179,7 +168,6 @@ final class DeviceCapsPage extends Console.BuiltPage {
                     });
                 }
             }
-            if (com.onesay.assistant.v2.entry.BuiltinEntries.WAKE_WORD.equals(t.id())) addWakeWords(g);
         }
         addKeyWake(parent);
         k.footer(parent, "关掉的入口不会叫出 OneSay。外部 App 唤起默认关；怎么接入自己的入口见 README。");
@@ -378,34 +366,7 @@ final class DeviceCapsPage extends Console.BuiltPage {
         });
     }
 
-    /** OneSay 开源版：「我的唤醒词」（不内置任何唤醒词，用户自己填 token 序列）。开关就是上面的「本地唤醒词」入口。 */
-    private void addWakeWords(LinearLayout g) {
-        final ConsoleKit k = c.kit;
-        final Context app = c.act.getApplicationContext();
-        final String words = com.onesay.assistant.v2.wake.WakeWordSettings.getLines(app);
-        k.actionRow(g, "我的唤醒词", words.length() == 0 ? "还没填写：填一条以后本地唤醒词才会听" : words.replace('\n', '；'), "编辑", new Runnable() {
-            @Override public void run() {
-                final android.widget.EditText e = new android.widget.EditText(c.act);
-                e.setText(com.onesay.assistant.v2.wake.WakeWordSettings.getLines(app));
-                e.setHint("每行一条，例如：HH EY1 W AH1 N S EY1 @HEY_ONESAY");
-                e.setMinLines(3);
-                new android.app.AlertDialog.Builder(c.act).setTitle("我的唤醒词")
-                        .setMessage("中文用带声调的拼音，英文用音标；每个音都要在唤醒词模型的音表里（见 README）。保存后唤醒服务重新加载就生效。")
-                        .setView(e).setPositiveButton("保存", new android.content.DialogInterface.OnClickListener() {
-                            @Override public void onClick(android.content.DialogInterface d, int w) {
-                                String err = com.onesay.assistant.v2.wake.WakeWordSettings.saveLines(app, e.getText().toString());
-                                if (err != null) {
-                                    android.widget.Toast.makeText(c.act, "没保存：" + err, android.widget.Toast.LENGTH_LONG).show();
-                                    return;
-                                }
-                                if (col != null) fill();
-                            }
-                        }).setNegativeButton("取消", null).show();
-            }
-        });
-    }
-
-    private void reprobe() {
+        private void reprobe() {
         mProbing = true;
         DeviceCapabilityProbe.probeAsync(c.act, new Runnable() {
             @Override public void run() {

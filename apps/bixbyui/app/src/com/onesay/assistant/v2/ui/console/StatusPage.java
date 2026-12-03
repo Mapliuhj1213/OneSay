@@ -73,7 +73,7 @@ final class StatusPage extends Console.BuiltPage {
             k.valueRow(g, "唤醒服务", s.paused ? "已暂停：唤醒与按键不响应" : "前台服务：麦克风与唤醒入口", v, tone(w.level));
         }
         ConsoleStatus.Pill r = ConsoleStatus.root(s);
-        k.valueRow(g, "特权通道", "系统设置类操作靠它（root 或 Shizuku 特权）", s.rootOk == null && s.shizukuOk == null ? unknown(s)
+        k.valueRow(g, "特权通道", "系统设置类操作靠它（Shizuku 特权）", s.shizukuOk == null ? unknown(s)
                 : ConsoleStatus.privilegeText(s), tone(r.level));
 
         LinearLayout m = k.group(col, "云端");
@@ -114,15 +114,6 @@ final class StatusPage extends Console.BuiltPage {
             }
         });
         pr.setSubTone(PermSetup.anyBad(s) ? ConsoleHost.TONE_BAD : (PermSetup.problems(s).isEmpty() ? ConsoleHost.TONE_NORMAL : ConsoleHost.TONE_WARN));
-        if (Boolean.FALSE.equals(s.voiceprint)) {
-            k.actionRow(p, "声纹", "没注册时别人说唤醒词也会唤醒", "去录制", new Runnable() {
-                @Override public void run() {
-                    c.push(new VoicePage(c));
-                }
-            });
-        } else {
-            k.valueRow(p, "声纹", "只存本机", s.voiceprint == null ? unknown(s) : "已注册", s.voiceprint == null ? ConsoleHost.TONE_MUTED : ConsoleHost.TONE_OK);
-        }
         k.footer(col, "状态全部现查：查不到就显示「未知」，不会默认显示正常。");
     }
 }

@@ -52,13 +52,9 @@ public class BriefStateReceiver extends BroadcastReceiver {
             @Override public void run() {
                 try {
                     int uid = senderUid(app);
-                    // [companion] 先经时钟伴侣连接取 state.json（signature 权限双向保护，不要 root）；连接不通再试 root 守护
+                    // [companion] 只经时钟伴侣连接取 state.json（signature 权限双向保护，不要 root）；连接不通就按读不到处理
+                    // [mika-route D] root 守护回退已删；DETAIL 事件没有伴侣 DETAIL 读接口，见下
                     String out = uid >= 0 && !detail ? com.onesay.assistant.v2.companion.CompanionHooks.briefStateViaLink(app) : null;
-                    if (out == null && uid >= 0) {
-                        com.onesay.assistant.v2.executor.ShellExecutor.ShellResponse r =
-                                new com.onesay.assistant.v2.executor.ShellExecutor(app).execute(BriefState.VERIFY_CMD);
-                        if (r != null && r.isSuccess()) out = r.output;
-                    }
                     String why = BriefState.verifySource(out, uid, ev, now);
                     if (why != null) {
                         Log.w(TAG, "[BRIEF] 来源校验未通过，丢弃 " + ev + "：" + why);
@@ -66,7 +62,7 @@ public class BriefStateReceiver extends BroadcastReceiver {
                     }
                     if (detail) {
                         int index = BriefDetail.indexOf(ev.detail);
-                        String bj = BriefDetail.readOwnedBriefJson(app);   // 常量命令 VERIFY_CMD，不拼广播内容
+                        String bj = null;   // [mika-route D] brief.json 可信来源已删（root），DETAIL 对账一律拒绝，等伴侣 DETAIL 读接口
                         BriefDetail.Title t = BriefDetail.reconcileTitle(index, l2, l3, bj, uid);
                         if (t.title == null) {
                             Log.w(TAG, "[BRIEF] DETAIL 标题对账未通过，丢弃 " + ev + "：" + t.reason);

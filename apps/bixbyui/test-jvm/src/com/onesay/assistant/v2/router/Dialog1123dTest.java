@@ -129,11 +129,4 @@ public class Dialog1123dTest {
     }
 
     // ---- B37：声音页不露内部路径
-    @Test public void b37_voiceprintErrorHasNoPath() throws Exception {
-        String src = new String(java.nio.file.Files.readAllBytes(new java.io.File(System.getProperty("bixby.root"),
-                "app/src/com/onesay/assistant/v2/asr/SpeakerVerifier.java").toPath()), "UTF-8");
-        for (String line : src.split("\n")) {
-            if (line.contains("mLoadError =")) assertFalse(line, line.contains("getAbsolutePath"));
-        }
-    }
 }

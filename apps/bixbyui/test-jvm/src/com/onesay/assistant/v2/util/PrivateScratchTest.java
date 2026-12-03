@@ -33,11 +33,17 @@ public class PrivateScratchTest {
         String[] files = {"app/src/com/onesay/assistant/v2/vision/ScreenVisionEngine.java",
                 "app/src/com/onesay/assistant/v2/imgsave/ImageSaveController.java",
                 "app/src/com/onesay/assistant/v2/vision/screenref/ScreenContextCapture.java"};
-        for (String f : files) {
-            String src = new String(Files.readAllBytes(new File(root, f).toPath()), StandardCharsets.UTF_8);
-            assertTrue(f, src.contains("PrivateScratch.dir("));
-            assertTrue(f, src.contains("PrivateScratch.fixupCmd("));
-        }
+        // [mika-route D] 三处分化：存图仍 dir + fixup；识屏仍 dir，但 root 属主修正（fixupCmd 调用）已删；
+        //   识屏采集（ScreenContextCapture）root 回退整段删，不再建 scratch 目录，fixupCmd 纯函数本身保留
+        String sve = new String(Files.readAllBytes(new File(root, files[0]).toPath()), StandardCharsets.UTF_8);
+        assertTrue(files[0], sve.contains("PrivateScratch.dir("));
+        assertFalse(files[0] + " root 属主修正已删", sve.contains("PrivateScratch.fixupCmd("));
+        String isc = new String(Files.readAllBytes(new File(root, files[1]).toPath()), StandardCharsets.UTF_8);
+        assertTrue(files[1], isc.contains("PrivateScratch.dir("));
+        assertTrue(files[1], isc.contains("PrivateScratch.fixupCmd("));
+        String scc = new String(Files.readAllBytes(new File(root, files[2]).toPath()), StandardCharsets.UTF_8);
+        assertFalse(files[2] + " root 回退整段删，不再建 scratch 目录", scc.contains("PrivateScratch.dir("));
+        assertTrue(files[2] + " fixupCmd 纯函数保留", scc.contains("PrivateScratch.fixupCmd("));
         String v = new String(Files.readAllBytes(new File(root, files[0]).toPath()), StandardCharsets.UTF_8);
         assertFalse("识屏不再退回 /sdcard/Pictures", v.contains("FALLBACK_SHOT_PATH"));
     }

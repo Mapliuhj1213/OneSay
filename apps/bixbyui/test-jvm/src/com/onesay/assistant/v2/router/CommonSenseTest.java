@@ -1,5 +1,6 @@
 package com.onesay.assistant.v2.router;
 
+import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
@@ -514,20 +515,11 @@ public class CommonSenseTest {
         assertFalse("内部调用（分类 / 摘要）永远不开", com.onesay.assistant.v2.net.ThinkingMode.enabledFor(all, com.onesay.assistant.v2.net.ThinkingMode.Purpose.INTERNAL));
     }
 
-    @Test public void wakeCue() {
-        assertEquals(com.onesay.assistant.v2.wake.WakeCue.Source.A, com.onesay.assistant.v2.wake.WakeCue.parse(null));
-        assertEquals(com.onesay.assistant.v2.wake.WakeCue.Source.A, com.onesay.assistant.v2.wake.WakeCue.parse("a"));
-        assertEquals(com.onesay.assistant.v2.wake.WakeCue.Source.LEGACY, com.onesay.assistant.v2.wake.WakeCue.parse("legacy"));
-        com.onesay.assistant.v2.wake.WakeCue.Source before = com.onesay.assistant.v2.wake.WakeCue.pref();
-        try {
-            com.onesay.assistant.v2.wake.WakeCue.setPref(com.onesay.assistant.v2.wake.WakeCue.Source.SYSTEM);
-            if (com.onesay.assistant.v2.wake.WakeCue.vendorFrom() == null) {
-                assertEquals("厂商原声没加载 → 退回方案 A，不能没声", com.onesay.assistant.v2.wake.WakeCue.Source.A, com.onesay.assistant.v2.wake.WakeCue.effective());
-            }
-            assertTrue(com.onesay.assistant.v2.wake.WakeCue.pcm().length > 0);
-        } finally {
-            com.onesay.assistant.v2.wake.WakeCue.setPref(before);
-        }
+    @Test public void wakeChimeIsFixed() {
+        // [mika-route C] WakeCue 已下线：提示音固定为方案 A 合成音，不再读厂商原声。
+        assertArrayEquals(com.onesay.assistant.v2.wake.Earcon.chimeA(com.onesay.assistant.v2.wake.Earcon.SAMPLE_RATE),
+                com.onesay.assistant.v2.wake.Earcon.wakeChime());
+        assertTrue(com.onesay.assistant.v2.wake.Earcon.wakeChime().length > 0);
     }
 
     // 纯询问屏幕 → 直接识屏，不进多步循环

@@ -53,10 +53,7 @@ public class SecIpcBriefTitleTest {
         assertEquals("央行宣布降准", t.title);
     }
 
-    @Test public void verifyCmdIsConstant() {
-        assertEquals("stat -c %u /data/data/com.onesay.clock/files/brief/brief.json && cat /data/data/com.onesay.clock/files/brief/brief.json",
-                BriefDetail.VERIFY_CMD);
-    }
+    // [mika-route D] verifyCmdIsConstant 已删：BriefDetail.VERIFY_CMD（stat + cat brief.json 的 root 命令）已删
 
     @Test public void receiverWiring() throws Exception {
         String root = System.getProperty("bixby.root", ".");
@@ -66,7 +63,8 @@ public class SecIpcBriefTitleTest {
         int run = r.indexOf("BriefDetail.run(");
         assertTrue("先来源校验、再标题对账、再展开", verify > 0 && rec > verify && run > rec);
         assertTrue(r.contains("BriefDetail.run(app, index, t.title)"));
-        assertTrue("brief.json 只经常量命令读", r.contains("BriefDetail.readOwnedBriefJson(app)"));
+        assertFalse("brief.json 可信来源已删（root），DETAIL 对账降级为拒绝", r.contains("BriefDetail.readOwnedBriefJson(app)"));
+        assertTrue(r.contains("[mika-route D]"));
         assertFalse("不再把广播 l2/l3 直接交给展开流程", r.contains("BriefDetail.run(app, BriefDetail.indexOf(ev.detail), l2, l3)"));
         String d = new String(Files.readAllBytes(new File(root, "app/src/com/onesay/assistant/v2/brief/BriefDetail.java").toPath()), StandardCharsets.UTF_8);
         int rs = d.indexOf("static void runSync(");

@@ -209,43 +209,18 @@ public final class JobsHooks {
         }
     }
 
-    /** 测试注入：root 执行 am broadcast。 */
-    interface RootSink {
-        boolean exec(Context ctx, String cmd);
-    }
-
-    static RootSink sRoot = new RootSink() {
-        @Override public boolean exec(Context ctx, String cmd) {
-            com.onesay.assistant.v2.executor.ShellExecutor.ShellResponse r = new com.onesay.assistant.v2.executor.ShellExecutor(ctx).execute(cmd);
-            return r != null && !r.isDown && !r.isTimeout && r.rc == 0;   // 不打日志：payload 里有邮件标题
-        }
-    };
-
     /**
-     * 第 6 项：「我的事」导出——今日待办 + 未读重要邮件标题 → root 广播给晨间播报 v2（v2 自己落盘）。
-     * 每项取数同样过权限闸；发出去后只在回调历史留一条（worth=0 → 没打扰），发不出去走失败重试。
+     * 第 6 项：「我的事」导出——今日待办 + 未读重要邮件标题 → 晨间播报 v2（v2 自己落盘）。
+     * [mika-route D] root 广播导出已删（伴侣接口未落地）：本次导出直接走失败，留待伴侣通道接回。
+     * 每项取数同样过权限闸。
      */
     static void exportMyThings(Context app, JobsEngine e, JobStore.Run r, TaskGrant g) {
         DailyDigest.Part t = todos(app, g), m = mails(g), ev = schedule(app, g);
-        String cmd = MyThingsExport.amCommand(MyThingsExport.payload(t, m, ev, System.currentTimeMillis(), TimeZone.getDefault()));   // [sched] + events
-        boolean ok;
-        try {
-            ok = sRoot.exec(app, cmd);
-        } catch (Throwable x) {
-            ok = false;
-        }
+        // [mika-route D] 导出命令不拼也不发：payload 只算不送，等伴侣通道
+        MyThingsExport.payload(t, m, ev, System.currentTimeMillis(), TimeZone.getDefault());
         long now = System.currentTimeMillis();
-        if (!ok) {
-            Log.w(TAG, "[JOBS] 「我的事」导出失败（root 广播没发出去）run#" + r.id);
-            e.finish(r, false, "发给晨间播报 v2 失败（root 广播没发出去）", null, false, now);
-            return;
-        }
-        JobStore.Outbox ob = e.finish(r, true, MyThingsExport.summary(t, m), "LOW", false, now);
-        if (ob != null) {
-            ob.worth = 0;
-            e.store().updateOutbox(ob);
-        }
-        Log.i(TAG, "[JOBS] 「我的事」已导出 run#" + r.id);
+        Log.w(TAG, "[JOBS] 「我的事」导出已暂停（Mika 路线，伴侣接口未落地）run#" + r.id);
+        e.finish(r, false, "发给晨间播报 v2 已暂停（Mika 路线，伴侣接口还没接好）", null, false, now);
     }
 
     static boolean allowed(TaskGrant g, Perm p) {

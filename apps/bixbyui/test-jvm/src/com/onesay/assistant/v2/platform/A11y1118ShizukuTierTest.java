@@ -18,14 +18,15 @@ public class A11y1118ShizukuTierTest {
         assertTrue(ExecTierRouter.isShizukuTier(null, shz, true));
         assertTrue(ExecTierRouter.isShizukuTier(shz, shz, false));
         assertFalse(ExecTierRouter.isShizukuTier(null, shz, false));
-        assertFalse("su 优先", ExecTierRouter.isShizukuTier(new ShizukuTierTest.Su(), shz, true));
-        assertFalse("root 守护优先", ExecTierRouter.isShizukuTier(new ShizukuTierTest.Daemon(), shz, true));
+        assertFalse("选了别的后端就不是 Shizuku 档", ExecTierRouter.isShizukuTier(new ShizukuTierTest.Su(), shz, true));
+        assertFalse("选了别的后端就不是 Shizuku 档", ExecTierRouter.isShizukuTier(new ShizukuTierTest.Daemon(), shz, true));
         assertFalse(ExecTierRouter.isShizukuTier(null, null, true));
         fb.granted = false;
         assertFalse(ExecTierRouter.isShizukuTier(null, shz, true));
         fb.granted = true;
         // 与 route 对同一条命令的判定一致：Shizuku 档 → 白名单外的命令被拒（DENY SHIZUKU_…）
-        assertEquals(ExecTierRouter.Kind.DENY, ExecTierRouter.route("bixby-fastscreen-start", null, shz, true).kind);
-        assertEquals(ExecTierRouter.Kind.DAEMON, ExecTierRouter.route("bixby-fastscreen-start", new ShizukuTierTest.Daemon(), shz, true).kind);
+        assertEquals(ExecTierRouter.Kind.DENY, ExecTierRouter.route("pm list packages", null, shz, true).kind);
+        // [mika-route D] 选了别的后端 → 走那个后端，不再有 DAEMON 档
+        assertEquals(ExecTierRouter.Kind.BACKEND, ExecTierRouter.route("input keyevent KEYCODE_HOME", new ShizukuTierTest.Daemon(), shz, true).kind);
     }
 }

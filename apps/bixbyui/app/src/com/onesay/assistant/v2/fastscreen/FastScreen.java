@@ -1,8 +1,6 @@
 package com.onesay.assistant.v2.fastscreen;
 
 import android.content.Context;
-import android.net.LocalSocket;
-import android.net.LocalSocketAddress;
 import android.os.SystemClock;
 import android.util.Log;
 
@@ -14,7 +12,7 @@ import java.io.DataOutputStream;
  * ★ r2/fast-screen：App 侧的常驻 root 读屏助手客户端（任意后台线程调用，内部串行）。
  *
  * <ul>
- *   <li>第一次用（或助手死了）→ 经 exec 守护的固定模板 {@link FsProtocol#START_TEMPLATE} 拉起助手，然后连抽象 LocalSocket；</li>
+ *   <li>第一次用（或助手死了）→ 经 Shizuku 精确 argv 拉起助手，走标准输入 / 输出（{@link FsStdio}）；</li>
  *   <li>任何一步失败都返回 null，调用方<b>回退到原来的路径</b>（AssistStructure → uiautomator dump / screencap）；</li>
  *   <li>连续失败后 {@link #BACKOFF_MS} 内不再尝试拉起，免得每次读屏都白等守护往返；</li>
  *   <li>助手持有 UiAutomation 时 {@code uiautomator dump} 会失败 → 回退前先 {@link #releaseForFallback()}。</li>
@@ -69,7 +67,6 @@ public final class FastScreen {
 
     private final Context mApp;
     private final Object mLock = new Object();
-    private LocalSocket mSock;
     /** ★ fix/1123-bug1 B5：经 Shizuku 起的助手走它的标准输入 / 输出（{@link FsStdio}），不走 LocalSocket。 */
     private FsStdio.Pipes mPipes;
     private final FsStdio.Watchdog mDog = new FsStdio.Watchdog();
@@ -96,13 +93,13 @@ public final class FastScreen {
     /** [exec-1124 C] 当前连着的助手的 uid（-1 = 还没连过）。 */
     private volatile int mPeerUid = -1;
 
-    /** [exec-1124 C] 连着的助手是 root 守护拉起的（uid 0）。root 路径的动作顺序保持原样。在 ping 之后调用才准。 */
+    /** [mika-route D] 恒 false：root 守护拉起的助手已不存在，只剩 Shizuku（uid 2000）一档。保留方法供旧调用方编译。 */
     public boolean rootHelper() {
-        return mPeerUid == 0;
+        return false;
     }
 
     public String status() {
-        return "connected=" + (mSock != null || mPipes != null) + (mPipes != null ? " via=stdio" : mSock != null ? " via=socket" : "") + " calls=" + calls + " fails=" + fails + " starts=" + starts + " lastStart=" + lastStartMs
+        return "connected=" + (mPipes != null) + (mPipes != null ? " via=stdio" : "") + " calls=" + calls + " fails=" + fails + " starts=" + starts + " lastStart=" + lastStartMs
                 + "ms err=" + mLastError;
     }
 
@@ -120,38 +117,7 @@ public final class FastScreen {
 
     // ------------------------------------------------------------------ 连接
 
-    private boolean connectOnce() {
-        try {
-            LocalSocket s = new LocalSocket();
-            s.connect(new LocalSocketAddress(FsProtocol.socketName(mApp.getPackageName()), LocalSocketAddress.Namespace.ABSTRACT));
-            // ★ sec-1123 M3：对端必须是 root / shell 起的读屏助手；别的 App 抢了 socket 名 → 断开，不发任何请求
-            int peer = s.getPeerCredentials().getUid();
-            if (!FsProtocol.helperPeerOk(peer)) {
-                mLastError = "读屏助手的连接对端不对（不是 OneSay 自己拉起的助手），已断开";
-                Log.w(TAG, "[FS] 拒绝对端 uid=" + peer + "（不是 root / shell 起的助手）");
-                try {
-                    s.close();
-                } catch (Throwable ignored) {
-                }
-                return false;
-            }
-            s.setSoTimeout(SO_TIMEOUT_MS);
-            mPeerUid = peer;   // [exec-1124 C] 记下助手身份：0 = root 守护拉起，2000 = shell（Shizuku）
-            mSock = s;
-            mIn = new DataInputStream(new BufferedInputStream(s.getInputStream()));
-            mOut = new DataOutputStream(s.getOutputStream());
-            return true;
-        } catch (Throwable t) {
-            closeQuiet();
-            return false;
-        }
-    }
-
     private void closeQuiet() {
-        try {
-            if (mSock != null) mSock.close();
-        } catch (Throwable ignored) {
-        }
         if (mPipes != null) {
             // 管道上一帧读写到一半就对不齐了：直接结束助手（它读到 EOF 也会自己退），下次重新拉起
             FsStdio.Pipes p = mPipes;
@@ -161,7 +127,6 @@ public final class FastScreen {
             } catch (Throwable ignored) {
             }
         }
-        mSock = null;
         mIn = null;
         mOut = null;
     }
@@ -213,14 +178,13 @@ public final class FastScreen {
         };
     }
 
-    /** 已连上返回 true；否则尝试连接 / 经守护拉起。调用方持锁。 */
+    /** 已连上返回 true；否则尝试经 Shizuku 拉起。调用方持锁。 */
     private boolean ensure() {
-        if (mSock != null || mPipes != null) return true;
+        if (mPipes != null) return true;
         if (!enabled(mApp)) {
             mLastError = "disabled";
             return false;
         }
-        if (connectOnce()) return true;
         long now = SystemClock.elapsedRealtime();
         if (now < mBackoffUntil) {
             mLastError = "backoff";
@@ -245,42 +209,16 @@ public final class FastScreen {
                 return false;
             }
             if (openStdio(t0)) return true;
-            long end = SystemClock.elapsedRealtime() + CONNECT_WAIT_MS;
-            while (SystemClock.elapsedRealtime() < end) {
-                if (connectOnce()) {
-                    lastStartMs = SystemClock.elapsedRealtime() - t0;
-                    Log.i(TAG, "[FS] 助手已连上（Shizuku），拉起耗时 " + lastStartMs + "ms");
-                    return true;
-                }
-                SystemClock.sleep(100);
-            }
+            // [mika-route D] LocalSocket 客户端（connectOnce）已随守护删除：Shizuku 助手只走 stdio，
+            //   stdio 连不上 = 助手不可达，不再重试 socket
             mBackoffUntil = SystemClock.elapsedRealtime() + BACKOFF_DENIED_MS;
             mLastError = "start failed: SHIZUKU_HELPER_UNREACHABLE（助手进程起来了但连不上本地通道）";
             Log.w(TAG, "[FS] " + mLastError);
             return false;
         }
-        com.onesay.assistant.v2.executor.ShellExecutor.ShellResponse r =
-                new com.onesay.assistant.v2.executor.ShellExecutor(mApp).execute(FsProtocol.START_TEMPLATE);
-        starts++;
-        String out = r == null ? "null" : r.output;
-        Log.i(TAG, "[FS] 拉起助手 rc=" + (r == null ? -1 : r.rc) + " out=" + (out == null ? "" : out.trim()));
-        if (r != null && r.denyReason != null && r.denyReason.length() > 0) {   // ★ a11y-1118：明确被拒 → 不白等 6 s，退避更久
-            mBackoffUntil = SystemClock.elapsedRealtime() + BACKOFF_DENIED_MS;
-            mLastError = "start failed: DENY " + r.denyReason;
-            Log.w(TAG, "[FS] 助手拉起被拒，" + (BACKOFF_DENIED_MS / 1000) + " 秒内走回退路径：" + mLastError);
-            return false;
-        }
-        long end = SystemClock.elapsedRealtime() + CONNECT_WAIT_MS;
-        while (SystemClock.elapsedRealtime() < end) {
-            if (connectOnce()) {
-                lastStartMs = SystemClock.elapsedRealtime() - t0;
-                Log.i(TAG, "[FS] 助手已连上，拉起耗时 " + lastStartMs + "ms");
-                return true;
-            }
-            SystemClock.sleep(100);
-        }
+        // [mika-route D] root 拉起（守护模板）已删：没走到 Shizuku 分支 = 助手拉不起来
         mBackoffUntil = SystemClock.elapsedRealtime() + BACKOFF_MS;
-        mLastError = "start failed: " + (r == null ? "null" : (r.denyReason != null ? "DENY " + r.denyReason : "rc=" + r.rc + " " + out));
+        mLastError = "start failed: NO_BACKEND（Shizuku 未打开或未授权，读屏助手拉不起来）";
         Log.w(TAG, "[FS] 助手拉起失败，" + (BACKOFF_MS / 1000) + " 秒内走回退路径：" + mLastError);
         return false;
     }
@@ -450,27 +388,12 @@ public final class FastScreen {
         return text(FsProtocol.OP_IDLE, i(idleMs), i(timeoutMs));
     }
 
-    /** 开始观察导航栏返回 / 主页键的真人触摸（返回 "watching …"；null = 不可用）。区域按 {@link NavKeys} 从系统设置推算。 */
-    public String backWatch() {
-        int[] r = NavKeys.watchZones(mApp);   // [exec-1124 B] 手势导航带上左右边缘带 + 底边带（12 个数）
-        String[] a = new String[r.length];
-        for (int k = 0; k < r.length; k++) a[k] = String.valueOf(r[k]);
-        return text(FsProtocol.OP_BACKWATCH, a);
-    }
-
-    /** "back=N home=M on=…"（取后清零）。 */
-    public String takeNavTouches() {
-        return text(FsProtocol.OP_BACKS);
-    }
-
-    public void backWatchOff() {
-        text(FsProtocol.OP_BACKWATCH_OFF);
-    }
+    // [mika-route D] backWatch() / takeNavTouches() / backWatchOff() 已删（读 /dev/input 是 root 专属；返回键紧急接管只剩护罩监听）
 
     /** 回退到 uiautomator 前调用：让助手松开 UiAutomation（否则 uiautomator dump 失败）。没连着就什么都不做。 */
     public void releaseForFallback() {
         synchronized (mLock) {
-            if (mSock == null && mPipes == null) return;
+            if (mPipes == null) return;
         }
         text(FsProtocol.OP_RELEASE);
     }

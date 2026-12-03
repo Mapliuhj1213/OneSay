@@ -29,6 +29,14 @@ public final class UiTree {
     public static final class El {
         public int id;
         public String label = "";
+        /** ★ exec-chain P1：节点自己的文字 / 内容描述（未拼合；标签是两者或子孙文字拼出来的）。
+         * 期望检查（hasText/hasNewText）按这三段分别匹配，而不是只撞拼合后的标签。 */
+        public String text = "";
+        public String desc = "";
+        /** ★ exec-chain P5：行容器的标题 / 摘要（设置 tile：标题 android:id/title，摘要 android:id/summary）。
+         * 渲染时拆开标明，匹配时标题优先；没有拆分时为空串。 */
+        public String title = "";
+        public String summary = "";
         public String rid = "";
         public String cls = "";
         public int l, t, r, b;
@@ -94,6 +102,8 @@ public final class UiTree {
     public String pkg = "";
     public String activity = "";
     public boolean ime;
+    /** ★ exec-chain P9/B5：这次读屏前后树指纹变了（读的时候界面正好在换）——读到 0/1 个元素时分清是「App 真不给」还是「读的时候在换」。 */
+    public boolean changedDuringRead;
     public boolean truncated;
     public long readMs;
     public int screenW = 1080, screenH = 2220;
@@ -155,20 +165,75 @@ public final class UiTree {
         return part;
     }
 
-    /** ★ fast-screen-v2：有没有「新出现」的元素含这段文字（before 里没有同名元素）。 */
+    /** ★ fast-screen-v2：有没有「新出现」的元素含这段文字。
+     * ★ exec-chain P1（Mika 两档：变化门 + 文本确认）：以前要求「含期望串的标签」整个字符串不在上一屏里，
+     * 计算器按键标签本身就是 `2`/`5`/`0`，期望永远判不出。现在按元素身份去重——只有「同一个元素（节点键 / 资源 id + 类名）
+     * 的文字变了、 newly 含上期望串」才算新；整串是不是全新不再是条件。大小写不敏感，空白不敏感（`1 +` 认 `1+`）。 */
     public boolean hasNewText(String text, UiTree before) {
         if (text == null || text.length() == 0) return false;
         if (before == null) return hasText(text);
-        java.util.Set<String> was = new java.util.HashSet<String>();
-        for (El e : before.els) was.add(e.label);
-        for (El e : els) if (e.label.contains(text) && !was.contains(e.label)) return true;
+        for (El e : els) {
+            if (!containsText(e, text)) continue;
+            if (beforeHasSame(e, text, before)) continue;
+            return true;
+        }
         return false;
     }
 
+    /** ★ exec-chain P1：期望串出现在哪一段都算（标签 / 节点文字 / 内容描述），大小写不敏感，空白不敏感。 */
     public boolean hasText(String text) {
         if (text == null || text.length() == 0) return false;
-        for (El e : els) if (e.label.contains(text)) return true;
+        for (El e : els) if (containsText(e, text)) return true;
         return false;
+    }
+
+    /** ★ exec-chain P5：标题里（标签去掉摘要段）有没有这段文字；摘要里提到不算。 */
+    public boolean hasTitleText(String text) {
+        if (text == null || text.length() == 0) return false;
+        for (El e : els) if (containsNorm(titlePart(e), text)) return true;
+        return false;
+    }
+
+    /** 标题段：有标题/摘要拆分时只取标题，否则取标签。 */
+    static String titlePart(El e) {
+        return e.title.length() > 0 ? e.title : e.label;
+    }
+
+    static boolean containsText(El e, String text) {
+        return containsNorm(e.label, text) || containsNorm(e.text, text) || containsNorm(e.desc, text);
+    }
+
+    /** 大小写不敏感、空白不敏感的子串匹配。 */
+    static boolean containsNorm(String hay, String needle) {
+        if (hay == null || needle == null || needle.length() == 0) return false;
+        String h = norm(hay), n = norm(needle);
+        return n.length() > 0 && h.contains(n);
+    }
+
+    static String norm(String s) {
+        StringBuilder b = new StringBuilder(s.length());
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            if (!Character.isWhitespace(c)) b.append(Character.toLowerCase(c));
+        }
+        return b.toString();
+    }
+
+    /** before 里有没有同一个身份的元素也含这段文字（含 = 不是新出现）。 */
+    private static boolean beforeHasSame(El e, String text, UiTree before) {
+        String id = identity(e);
+        for (El o : before.els) {
+            if (!identity(o).equals(id)) continue;
+            if (containsText(o, text)) return true;
+        }
+        return false;
+    }
+
+    /** 元素身份（跨屏稳定，标签变了也不变）：精准节点键 > 资源 id + 类名 > 标签。 */
+    static String identity(El e) {
+        if (e.nodeKey != null && e.nodeKey.length() > 0) return "k:" + e.nodeKey;
+        if (e.rid != null && e.rid.length() > 0) return "r:" + e.rid + "/" + e.cls;
+        return "l:" + e.label;
     }
 
     // ------------------------------------------------------------------ 构建
@@ -224,6 +289,11 @@ public final class UiTree {
             if (label.length() == 0 && (click || check)) label = descendantText(t, kids, i, usedAsLabel, 2);
             El e = new El();
             e.label = clip(label.replace('\n', ' ').trim(), 60);
+            e.text = x.text;
+            e.desc = x.desc;
+            String[] ts = titleSummary(t, kids, i);
+            e.title = ts[0];
+            e.summary = ts[1];
             e.rid = shortRid(x.rid);
             e.cls = x.shortCls();
             e.l = x.l;
@@ -304,6 +374,36 @@ public final class UiTree {
         return a + "（" + d + "）";
     }
 
+    /**
+     * ★ exec-chain P5：子孙里找标题 / 摘要节点（资源 id 尾段 title / summary，深度 ≤ 3，如设置 tile 的
+     * android:id/title 与 android:id/summary）。返回 {标题, 摘要}，找不到为空串。
+     */
+    static String[] titleSummary(FsTree t, List<List<Integer>> kids, int root) {
+        String[] out = new String[]{"", ""};
+        List<Integer> queue = new ArrayList<Integer>(kids.get(root));
+        int depth = 0;
+        while (!queue.isEmpty() && depth < 3) {
+            List<Integer> next = new ArrayList<Integer>();
+            for (int k : queue) {
+                FsTree.Node x = t.nodes.get(k);
+                String tail = shortRid(x.rid);
+                if ("title".equals(tail) && out[0].length() == 0) out[0] = x.text.trim();
+                else if ("summary".equals(tail) && out[1].length() == 0) out[1] = x.text.trim();
+                next.addAll(kids.get(k));
+            }
+            if (out[0].length() > 0 && out[1].length() > 0) break;
+            queue = next;
+            depth++;
+        }
+        return out;
+    }
+
+    /** ★ exec-chain P5：给模型看的名字——有标题/摘要拆分时标明哪段是标题、哪段是摘要，否则照常。 */
+    public static String displayLabel(El e) {
+        if (e.title.length() > 0 && e.summary.length() > 0) return e.title + "（摘要：" + e.summary + "）";
+        return e.label;
+    }
+
     static String shortRid(String rid) {
         if (rid == null) return "";
         int k = rid.indexOf(":id/");
@@ -369,7 +469,7 @@ public final class UiTree {
     public static String line(El e) {
         StringBuilder b = new StringBuilder();
         b.append('[').append(e.id).append("] ").append(e.kind());
-        if (e.label.length() > 0) b.append("「").append(e.label).append("」");
+        if (e.label.length() > 0) b.append("「").append(displayLabel(e)).append("」");
         if (e.rid.length() > 0) b.append(" #").append(e.rid);
         if (e.check) b.append(e.checked ? " 已开" : " 已关");
         if (e.selected) b.append(" 选中");

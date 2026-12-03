@@ -109,8 +109,9 @@ public final class CompanionHooks {
     }
 
     /**
-     * 简报来源对账（不要 root）：时钟连接 READY 时经 getBriefStatus 取 state.json，拼成与 BriefState.VERIFY_CMD 相同的输出
-     * （第一行时钟 uid，其余是 state.json），交给原来的 BriefState.verifySource 判。连接不通返回 null（调用方再试 root）。
+     * 简报来源对账（不要 root）：时钟连接 READY 时经 getBriefStatus 取 state.json，拼成与原来 VERIFY_CMD 相同的输出
+     * （第一行时钟 uid，其余是 state.json），交给原来的 BriefState.verifySource 判。连接不通返回 null（调用方按读不到处理）。
+     * [mika-route D] VERIFY_CMD 已删，这是唯一的来源对账通道。
      */
     public static String briefStateViaLink(Context ctx) {
         try {

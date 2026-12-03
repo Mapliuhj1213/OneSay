@@ -68,19 +68,18 @@ public class ConsoleR12Test {
         ConsoleStatus.Snapshot s = new ConsoleStatus.Snapshot();
         s.wakeRunning = true;
         s.micReady = true;
-        s.rootOk = true;
+        s.shizukuOk = true; // [mika-route F] rootOk 字段已删
         s.llmConfigured = false;
         s.overlayOk = false;
         s.batteryWhitelisted = false;
-        s.voiceprint = false;
         // ★ design-1118（mz21-perm）：首页最多 1 条，各项合并成「权限未就绪 / 待确认」→ 权限配置；唤醒服务没在跑时优先「启动」
         List<ConsoleStatus.Banner> b = ConsoleStatus.banners(s);
         assertEquals(1, ConsoleStatus.MAX_BANNERS);
         assertEquals(1, b.size());
         assertEquals(ConsoleStatus.Banner.ACT_PERM, b.get(0).actionId);
         assertTrue(b.get(0).text.contains("主模型 Key 未配置"));
-        assertEquals(4, ConsoleStatus.allProblems(s).size());
-        s.rootOk = false;
+        // [mika-route C] 声纹问题项已随声纹下线删除，4 -> 3
+        assertEquals(3, ConsoleStatus.allProblems(s).size());
         s.shizukuOk = false;
         assertEquals(ConsoleStatus.Level.WARN, ConsoleStatus.root(s).level);
         assertEquals("没 root 也只是同一条入口", ConsoleStatus.Banner.ACT_PERM, ConsoleStatus.banners(s).get(0).actionId);
@@ -93,7 +92,7 @@ public class ConsoleR12Test {
         ConsoleStatus.Snapshot s = new ConsoleStatus.Snapshot();
         s.wakeRunning = true;
         s.micReady = true;
-        s.rootOk = true;
+        s.shizukuOk = true; // [mika-route F] rootOk 字段已删
         s.llmConfigured = true;
         s.done = true;
         assertEquals("运行中", ConsoleStatus.hero(s).word);
@@ -109,8 +108,9 @@ public class ConsoleR12Test {
         assertFalse("首页不再写死绿色", home.contains("#32D74B") || home.contains("#30D158"));
         assertTrue("胶囊来自 ConsoleStatus.pills(真实快照)", home.contains("ConsoleStatus.pills(s)"));
         String probe = src(CON + "StatusProbe.java");
-        // [ci-1114] 按键守护探针 DAEMON_PROBE 已随按键守护移除，只查唤醒服务与 root 两路真实探测
-        assertTrue(probe.contains("WakeService.isServiceRunning()") && probe.contains("echo OK"));
+        // [ci-1114] 按键守护探针 DAEMON_PROBE 已随按键守护移除；[mika-route D] root 探测（echo OK）也已删，只剩唤醒服务一路
+        assertTrue(probe.contains("WakeService.isServiceRunning()"));
+        assertFalse(probe.contains("echo OK"));
         assertTrue("探测超时保留未知", probe.contains("DEADLINE_MS"));
     }
 
@@ -234,14 +234,11 @@ public class ConsoleR12Test {
         assertEquals("语音与按键监听中", AssistantPause.notificationText(false, true));
         String w = src("app/src/com/onesay/assistant/v2/wake/WakeService.java");
         int gate = w.indexOf("private synchronized void requestWakeInternal(");
-        assertTrue("唤醒总闸门先看暂停", w.indexOf("if (pausedBlocks(source)) return;", gate) > gate
-                && w.indexOf("if (pausedBlocks(source)) return;", gate) < w.indexOf("syncGestureFlag(this);", gate));
+        assertTrue("唤醒总闸门先看暂停", w.indexOf("if (pausedBlocks(source)) return;", gate) > gate);
         assertTrue(w.contains("AssistantPause.blocks(AssistantPause.isPaused(this), source)"));
-        assertTrue("按键手势也挡", w.contains("[PAUSE] 助手已暂停，忽略按键手势"));
         assertTrue("冷启动兜底也挡", src("app/src/com/onesay/assistant/WebViewUiActivity.java").contains("AssistantPause.isPaused(this)"));
         String m = src(UI + "MainActivity.java");
-        assertTrue("am start MainActivity 照样拉起 WakeService（IN-3）", m.contains("ensureWakeServiceStarted();")
-                && m.indexOf("ensureWakeServiceStarted();") < m.indexOf("mConsole.start();"));
+        assertFalse("[mika-route C] MainActivity 不再开机拉起 WakeService（按需拉起：唤起入口先拉服务再 requestWake）", m.contains("ensureWakeServiceStarted"));
         assertFalse("暂停不停服务", src(CON + "Console.java").contains("stopService("));
         assertTrue("暂停要二次确认", src(CON + "Console.java").contains("暂停助手？"));
     }
@@ -250,8 +247,7 @@ public class ConsoleR12Test {
 
     @Test public void everyOldControlHasAHome() {
         String voice = src(CON + "VoicePage.java");
-        for (String k : new String[]{"WakeTuning.K_SHORT_CHIME", "WakeTuning.K_ADAPTIVE_EP", "WakeTuning.K_LIVE_STATE", "TtsSpeaker.setEnabled(",
-                "vp.onToggle()", "vp.abort()"}) {
+        for (String k : new String[]{"WakeTuning.K_SHORT_CHIME", "WakeTuning.K_ADAPTIVE_EP", "WakeTuning.K_LIVE_STATE", "TtsSpeaker.setEnabled("}) {
             assertTrue("语音页：" + k, voice.contains(k));
         }
         String mem = src(PL + "MemoryPlugin.java");
@@ -268,10 +264,10 @@ public class ConsoleR12Test {
                 && isl.contains("S1Hooks.refreshIslandMode(\"console\")"));
         String s3 = src("app/src/com/onesay/assistant/v2/s3/S3Hooks.java");
         assertTrue(s3.contains("S3Settings.PREF_S3, S3Settings.KEY_ENABLED") && s3.contains("S3Settings.PREF_TODO, S3Settings.KEY_ENABLED")
-                && s3.contains("S3Settings.KEY_CHIP") && s3.contains("whitelistByRoot(act)") && s3.contains("listText(now)")
+                && s3.contains("S3Settings.KEY_CHIP") && s3.contains("openBatteryWhitelistSettings(act)") && s3.contains("listText(now)")
                 && s3.contains("todoListText(now)"));
         String qn = src(PL + "QuickNotePlugin.java");
-        for (String k : new String[]{"SWITCH.set(act, on)", "syncGestureFlag(act)", "KEY_HOLD", "KEY_VL", "KEY_LEDGER", "KEY_THUMBS"}) {
+        for (String k : new String[]{"SWITCH.set(act, on)", "KEY_HOLD", "KEY_VL", "KEY_LEDGER", "KEY_THUMBS"}) {
             assertTrue("记一记设置：" + k, qn.contains(k));
         }
         assertTrue("记一记列表有「设置」入口", src("app/src/com/onesay/assistant/v2/quicknote/ui/QuickNotePage.java").contains("mHost.openQuickNoteSettings()"));
@@ -330,6 +326,6 @@ public class ConsoleR12Test {
         assertTrue(a.contains("「语音 › 唤醒手感」") && a.contains("「语音 › 回应」") && a.contains("「记忆 › 默认应用」")
                 && a.contains("「功能与权限 › 电池优化白名单」"));
         assertTrue("IN-3 仍靠 am start MainActivity 拉起服务", a.contains("WakeService 运行（经控制台拉起）"));
-        assertTrue(com.onesay.assistant.v2.s3.S3WhitelistGuide.TEXT.contains("「功能与权限」→「电池优化白名单」点「加入」"));
+        assertTrue(com.onesay.assistant.v2.s3.S3WhitelistGuide.TEXT.contains("「功能与权限」→「电池优化白名单」点「去设置」"));   // [mika-route D] 加入改走系统设置
     }
 }

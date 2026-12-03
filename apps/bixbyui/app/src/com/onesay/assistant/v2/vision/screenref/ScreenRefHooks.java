@@ -144,17 +144,7 @@ public final class ScreenRefHooks {
             main().postDelayed(new Runnable() {
                 @Override
                 public void run() {
-                    // ★ r2/sysux P2-2：默认助理已经把这次唤醒的 AssistStructure 交来了 → 不再起 root uiautomator（优先系统上下文）
-                    ScreenContext ac = ScreenContextCapture.fresh();
-                    if (ac != null && ScreenContext.SRC_ASSIST.equals(ac.source) && seq == sWakeSeq && !sSubmittedSinceWake
-                            && com.onesay.assistant.v2.assist.AssistEntryPolicy.freshForWake(ac.capturedAtMs, sWakeWallAt - 1500L,
-                                    System.currentTimeMillis(), ScreenRefSettings.CONTEXT_TTL_MS)) {
-                        Log.i(TAG, "[WAKE] 已有系统助理上下文（AssistStructure）→ 跳过 uiautomator seq=" + seq + " " + ac);
-                        setBusy(false);
-                        restoreFocus();
-                        maybeShowChips(svc, ac, seq);
-                        return;
-                    }
+                    // [mika-route B] 默认助理已删，无 AssistStructure 来源：直接走 uiautomator 采集。
                     if (seq != sWakeSeq || sSubmittedSinceWake) {
                         Log.i(TAG, "[WAKE] 推迟的采集作废（已有新唤醒 / 已提交）seq=" + seq);
                         if (seq == sWakeSeq) setBusy(false);

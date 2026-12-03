@@ -232,7 +232,7 @@ final class HomePage extends ConsoleNav.Page {
             });
             mBanners.addView(v, k.lpMatch(ConsoleTheme.GAP_CARD, 0));
         }
-        if (s.voiceprint != null || mVoiceRow != null) updateVoiceRow();
+        if (mVoiceRow != null) updateVoiceRow();
         // 语音引擎还在启动：过 2 秒再探一次（最多 6 次），别让首页一直停在「启动中」
         if (s.done && !s.paused && ConsoleStatus.wake(s).level == ConsoleStatus.Level.WARN && mRetries < 6) {
             mRetries++;
@@ -282,8 +282,6 @@ final class HomePage extends ConsoleNav.Page {
             });
         } else if (ConsoleStatus.Banner.ACT_MIC.equals(id)) {
             c.openAppSettings();
-        } else if (ConsoleStatus.Banner.ACT_VOICEPRINT.equals(id)) {
-            c.push(new VoicePage(c));
         } else {
             c.push(new StatusPage(c));
         }

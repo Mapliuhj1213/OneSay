@@ -37,15 +37,14 @@ import java.util.zip.ZipInputStream;
  * OneSay 核心常驻唤醒与语音识别调度服务（审计 G1 10-23 按现状重写类注释；旧版写的 Vosk 多候选 / pickBestAlternative 早已下线）。
  *
  * <ul>
- *   <li><b>唤醒</b>：本地 sherpa-onnx KWS（+ 可选声纹二阶确认），零网络；物理 Bixby 键经 FileObserver 监听
- *       {@code files/bixby.trigger}（{@link KeyTrigger}：down / press / long / up）。所有唤醒汇到 {@code requestWakeInternal}：
- *       第一行简报闸门 {@link WakeAdmission}，然后暂停、冷启动排队、声纹注册互斥、去抖。长按 / 按住走 {@code dispatchKeyGesture}。</li>
+ *   <li><b>唤醒</b>：实体键长按 / 音量长按 / 控制台模拟触发（本地唤醒词 KWS 与声纹二阶确认已下线，Mika 路线）。
+ *       所有唤醒汇到 {@code requestWakeInternal}：第一行简报闸门 {@link WakeAdmission}，然后暂停、冷启动排队、去抖。</li>
  *   <li><b>捕获窗</b>：{@code armCaptureWindow} 开窗，隐私起点 {@code mCaptureFrom} 恒晚于唤醒时刻（{@code WAKE_LOCAL_GUARD_MS} 断言兜底）；
  *       按键唤醒另有 D 线提示音期间预录（{@link KeyPreRoll} + {@link ChimeEchoGate}，起点不早于唤醒时刻）。
  *       能量门断句（{@link EndpointDetector}），人还在说话时续期，整段上限 {@link #CAPTURE_MAX_MS}。</li>
  *   <li><b>识别</b>：全部走云端——R14 流式（{@code RealtimeAsrSession}，按下即预建）优先，失败回退非流式（{@code AsrRouter}）；
  *       代际号 {@code mCaptureGen} 丢弃跨窗 / HIDE 后的迟到结果。</li>
- *   <li><b>提示音</b>：异步 MediaPlayer，播放期 Acoustic Shield 不喂 KWS / 能量门。</li>
+ *   <li><b>提示音</b>：异步 MediaPlayer，播放期 Acoustic Shield 不喂能量门。</li>
  * </ul>
  */
 public class WakeService extends Service {
@@ -53,30 +52,6 @@ public class WakeService extends Service {
     private static final String TAG = "WakeService";
     private static final String CHANNEL_ID = "bixby_wake_channel";
     private static final int NOTIF_ID = 2026;
-
-    private static final String ASSET_KWS = "kws_model.zip";
-    private static final String KWS_VER = "kws-v2-2026-10-01";
-    /**
-     * 覆盖 zip 内的 keywords.txt —— 改词表不必重打包模型。
-     * <p>起因：实测确认「嗨比西比」这类中文谐音在本 KWS 模型上命中率极低
-     * （判过命中的 5 段音频离线复跑只中 1/5），而英文音素是模型原生支持、
-     * 真机实测"很准"。词表要从中文为主改为英文为主，且以后还可能再调，
-     * 所以把它从 zip 里提出来单独放。
-     */
-    private static final String ASSET_KWS_KEYWORDS = "kws_keywords.txt";
-    /**
-     * 关键词表版本戳。
-     * <p>递增此值 → 下次启动会把 {@link #ASSET_KWS_KEYWORDS} 重新落盘到
-     * {@code files/kws/keywords.txt}，覆盖 zip 内的旧版。
-     * <p>改动历史：
-     * <ul>
-     *   <li>1 — 原始 4 条（HEY_BIXBY/HI_BIXBY + 嗨比西比/比西比）</li>
-     *   <li>2 — 2026-10-04 英文为主：+4 条英文变体（弱读 / 元音），中文降为兜底</li>
-     *   <li>3 — 修正：v2 的词表带了 `#` 注释，sherpa-onnx 解析器不跳过注释行会崩
-     *       （实测 `invalid stof argument`）；v3 起落盘前过滤注释/空行</li>
-     * </ul>
-     */
-    private static final String KWS_KEYWORDS_VER = "6-onesay";   // 开源版：用户自定义唤醒词，实际戳 = 本值 + 词表哈希（WakeWords.stamp）
 
     public static final long CAPTURE_MS = 8000;        // 8 秒自然交互指令窗（语音唤醒起步值）
     /**
@@ -114,8 +89,8 @@ public class WakeService extends Service {
 
     private static final int CHUNK_SAMPLES = 1600;     // 100ms @ 16kHz
     /**
-     * 采集采样率。全景一致：AudioRecord 采集 / vosk / sherpa-onnx KWS /
-     * 云端一句话识别全部用 16kHz 单声道 PCM16 —— 所以上云时**不需要任何重采样**。
+     * 采集采样率。全景一致：AudioRecord 采集 / 云端一句话识别全部用 16kHz 单声道 PCM16
+     * —— 所以上云时**不需要任何重采样**。
      */
     private static final int SAMPLE_RATE = 16000;
 
@@ -137,111 +112,14 @@ public class WakeService extends Service {
     // ================= 远场包 =================
     //
     // 用户实测"远距离唤醒还是不太理想"。远场的物理事实：声压随距离衰减，
-    // 3~5 米的说话在麦克风上可能只剩满幅的 2%~5% —— 而 KWS 神经网的训练分布
-    // 是"正常近场电平"，输入低 20dB 级别时判别力断崖下降（"喊了没反应"的根因之一）。
-    //
-    // 对策（"远场包"三旋钮，彼此呼应）：
-    //   ① KWS 解码加分 keywords_score 6.0 → 7.5（含糊/小声更容易被判成关键词）；
-    //   ② 喂给 KWS 的自适应输入增益（本常量区，把低电平帧拉到模型工作区）；
-    //   ③ 声纹兜底阈值 45% → 40%（远场 cos 天然偏低，给真主人留余量）。
-    // 误报由既有的两道下游防线拦截：能量门（原始信号判定）与声纹兜底（是不是主人）。
-
-    /**
-     * KWS 自适应输入增益的目标峰值（≈ -9dBFS）。
-     * 低于它的帧会被放大到这个电平；已达标（近场大声）的帧不动，天然防削波。
-     */
-    private static final float KWS_AGC_TARGET_PEAK = 0.35f;
-
-    /** 增益上限（+21dB）。远场极端小声时封顶，避免把本底噪声抬成"伪语音"。 */
-    private static final float KWS_AGC_MAX_GAIN = 12.0f;
-
-    /**
-     * 绝对静音线：帧峰值低于它（≈ -44dBFS，安静房间本底）不做任何增益 ——
-     * 纯噪声放大没有意义，只会给 KWS 制造幻觉输入；保持原始电平即可。
-     */
-    private static final float KWS_AGC_SILENCE_PEAK = 0.006f;
-
-    /**
-     * 增益平滑系数（0~1，越大越"快攻"）。
-     * 0.5 ≈ 300ms 内跟上目标值：说话起始的过渡段不至于漏配增益，
-     * 块边界又不产生突变台阶（KWS 按 100ms 帧吃数据）。
-     */
-    private static final float KWS_AGC_SMOOTH = 0.5f;
-
-    /** 平滑后的当前增益（仅 micLoop 采集线程读写，无并发问题）。 */
-    private float mKwsAgcGain = 1.0f;
-
+    
     /**
      * 唤醒调参中心（对标高通 {@code persist.wakeup.*} 热调体系）。
      * <p>所有"需要反复试"的灵敏度参数都从这里读，不再散落成编译期常量 ——
      * 调参一轮从「改代码+编译+装机 10 分钟」降到「一条广播 1 秒」。
      */
     private com.onesay.assistant.v2.wake.WakeTuning mTuning;
-    /** KWS-AGC 日志采样计数器（每 {@link #KWS_AGC_LOG_EVERY} 帧打一条）。
-     *  5 秒一条的心跳把 logcat 环形
-     *  缓冲区冲得只剩约 20 分钟历史，真机排查"输入奇怪"时取证窗口被自己吃掉了。
-     *  60s 一条足以观察远端增益趋势，又能把历史留存提升一个数量级。 */
-    private long mKwsAgcLogCnt = 0L;
-    /** AGC 日志采样间隔（帧）。600 帧 × 100ms ≈ 60s。 */
-    private static final long KWS_AGC_LOG_EVERY = 600L;
 
-    // ================= 环境自适应灵敏度 =================
-
-    /**
-     * 最近一次噪声分级（0=安静 / 1=普通 / 2=嘈杂 / 3=很吵）。
-     *
-     * <p>由采集线程每 {@link #ENV_LOG_EVERY_FRAMES} 帧从 {@link EnergyGate#getNoiseLevel()}
-     * 刷新一次。用途见 {@link #envAcceptBonusSoft()}。</p>
-     */
-    private volatile int mEnvNoiseLevel = 1;
-
-    /** 噪声分级刷新/日志间隔（帧）。100 帧 × 100ms ≈ 10s。 */
-    private static final long ENV_LOG_EVERY_FRAMES = 100L;
-    private long mEnvLogCnt = 0L;
-    /** 上一次打过的噪声分级，仅用于"变化时才打日志"，避免刷屏。 */
-    private int mEnvLastLoggedLevel = -1;
-
-    // ================= 唤醒专项拟合（声纹兜底） =================
-
-    /**
-     * 唤醒声纹回溯窗口（毫秒）。
-     *
-     * <p>取值依据：「嗨比西比」念完约 0.7~1s；KWS 报命中自带几个 blank 帧的收尾延迟
-     * （数百 ms），再加上话头停顿 —— 2.2s 能稳稳把"这几个字"圈进来，又不会把更早的
-     * 无关人声卷进来。验证耗时 ≈ 2.2s × RTF 0.35 ≈ 0.7s（Note8 实测）。
-     *
-     * <p>P0-3（对标高通 pre_roll_duration）：
-     * 该窗口同时充当"预滚缓冲"的读取长度 —— 成熟方案（魅族/高通）在唤醒命中后
-     * 会**回捞唤醒词本身所在的那段音频**，用于二阶声纹确认。我们的 RollingAudioBuffer
-     * 就是这套预滚能力的实现，本常量决定回捞多长。
-     */
-    private static final int WAKE_VP_WINDOW_MS = 2200;
-
-    /**
-     * 预滚缓冲容量：比读取窗口留余量，防快照时刚好绕环。
-     *
-     * <p>2.5s → 3.5s。
-     * 对标高通 {@code persist.wakeup.history_buffer_duration}。加长的理由是
-     * 两级判定（P0-1）需要更宽的回溯范围：一阶可能比唤醒词晚报几百毫秒，
-     * 加上唤醒词本身 1s，2.5s 太紧。3.5s @16kHz×2B = 112KB，内存可忽略。
-     */
-    private static final int WAKE_VP_BUF_CAPACITY = SAMPLE_RATE * 35 / 10;   // 3.5s
-
-    /*
-     * 唤醒声纹兜底阈值 —— 现由 {@link WakeTuning#vpThresholdPct()}（键 {@code vp_pct}，默认 {@link WakeTuning#DEF_VP_PCT}）管理，下面是取值来历。
-     *
-     * <p>默认 0.45 的来历：声纹注册实测（真人 4 段）本人段间余弦 0.70~0.85、
-     * 你 vs TTS（他人）≈ -0.02 —— 0.45 两侧都有大裕量。唤醒场景音频更短（2.2s），
-     * 分数会略低于注册段，但仍在安全区内；**实际分布以本参数的运行日志为准**——
-     * 每次兜底验证都会打 cos 分数，据此校准（这就是"专项拟合"的数据来源）。
-     *
-     * <p>（第 2 档远场包）：45 → 40。
-     * 远场/轻声音频的 cos 天然低于近场注册段（信噪比差），45 会误杀真主人；
-     * 40 依然远高于"他人"的实测区间（|cos| < 0.2），安全裕量充足。
-     */
-
-    /** 单次声纹验证最少需要的音频（不足则放弃 —— 与 SpeakerVerifier.MIN_AUDIO_SEC=1.2s 对齐）。 */
-    private static final int WAKE_VP_MIN_SAMPLES = SAMPLE_RATE * 6 / 5;   // 1.2s
 
     /**
      * ★★ 隐私硬闸门（2026-10-02）：唤醒音频**永不出本机**。
@@ -249,8 +127,8 @@ public class WakeService extends Service {
      * <p>这条规则不是"目前恰好成立"，而是**代码强制**的三段式保证：
      *
      * <ol>
-     *   <li><b>唤醒判定全程本地</b>：唤醒词由本地 sherpa-onnx KWS（{@code kws/encoder.onnx} 那套）
-     *       判定，vosk 文本命中也是本地 —— 唤醒路径上不存在任何 HTTP 调用。
+     *   <li><b>唤醒判定全程本地</b>：唤醒由实体键 / 音量长按 / 控制台模拟触发，
+     *       唤醒路径上不存在任何 HTTP 调用。
      *       唤醒只做一件事：{@code requestWakeInternal()} → 播应答音 + 开捕获窗。</li>
      *   <li><b>缓冲起点恒晚于唤醒时刻</b>：{@code mCaptureFrom = 唤醒时刻 + 1100ms}
      *       （{@link #armCaptureWindow}）。麦克风线程只在 {@code now > mCaptureFrom} 时才
@@ -337,21 +215,9 @@ public class WakeService extends Service {
     /** ★ r2/sysux R1：麦克风是否真的在录（PARTIAL 唤醒锁的前提）。 */
     private final MicRecordingState mMicState = new MicRecordingState();
     private final Object mPauseLock = new Object();
-    // ★ mic-1118：唤醒词什么时候开麦（MicListenPolicy）。null = 还没判过 → 按旧行为听。
-    private volatile MicListenPolicy.Decision mListen;
-    private volatile boolean mCharging;
-    private volatile long mUnlockedAt = Long.MIN_VALUE;
-    private android.content.SharedPreferences.OnSharedPreferenceChangeListener mListenPrefsListener;
-    private final Runnable mListenRecheck = new Runnable() {
-        @Override public void run() { reevalListen("timer"); }
-    };
     private android.content.SharedPreferences.OnSharedPreferenceChangeListener mPauseListener;
-    private long mScreenGateLogAt;
-    private FileObserver mTriggerObserver;
     private AudioRecord mAudioRecord;
 
-    private com.k2fsa.sherpa.onnx.KeywordSpotter mKws;
-    private com.k2fsa.sherpa.onnx.OnlineStream mKwsStream;
 
     private EnergyGate mEnergyGate;
 
@@ -364,43 +230,7 @@ public class WakeService extends Service {
     private com.onesay.assistant.v2.asr.AsrRouter mAsrRouter;
     /** 捕获窗内攒下的 PCM，供云端整段识别（与 vosk 流式识别并行，互不干扰） */
     private com.onesay.assistant.v2.asr.PcmWindowBuffer mPcmBuffer;
-    /**
-     * App 本体「录制声纹」按钮触发，**无视捕获窗**持续攒 PCM。
-     * 用户自己控制节奏（自己按、自己说、自己停）；音频只进本机声纹计算，不经任何网络。
-     */
-    private volatile boolean mVpRecording = false;
-    /** 声纹录制专用缓冲（独立于 mPcmBuffer，避免与云端 ASR 的捕获窗语义互相干扰）。 */
-    private com.onesay.assistant.v2.asr.PcmWindowBuffer mVpRecBuffer;
 
-    /**
-     * 声纹**注册会话**压制开关（录音功能迁移到 App 本体后的配套）。
-     *
-     * <p>置 true 的时机 = 用户在 App 里进入引导流程那一刻（含尚未开始录制的 READY 态）；
-     * 置 false = 会话结束（完成/取消/离开页面）。
-     *
-     * <p>为什么必须盖住"整段会话"而不只是"录制中"：引导句本身就是唤醒词
-     * （"嗨比西比，现在几点"…）。用户在点「● 开始录制」之前跟着界面先念一遍，
-     * 或录制间隙的复述，都会命中 KWS 并把唤醒面板弹出来 —— 面板一弹，
-     * 用户视角就是"我录个声纹，它却一直跳出来捣乱"。
-     * 会话期间整体静默，比只静默"录制中"更符合用户预期。
-     */
-    private volatile boolean mEnrollSession = false;
-
-    /**
-     * 最近 ~2.5s 的滚动音频。
-     *
-     * <p>KWS 报"命中唤醒词"时唤醒词已经说完（收尾延迟），要验证"是不是主人在喊"
-     * 就必须能回溯这段音频 —— 本缓冲就是这份回溯能力。micLoop 每帧 append（一次
-     * arraycopy，开销微不足道）；验证线程 snapshotLast 取拷贝，两者无锁竞争问题。
-     */
-    private com.onesay.assistant.v2.wake.RollingAudioBuffer mWakeRollingBuf;
-
-    /**
-     * 唤醒声纹兜底验证的并发门：同一时刻只跑一个验证任务。
-     * （防短时间多次 KWS 命中把验证线程堆叠起来；算完自动放开。）
-     */
-    private final java.util.concurrent.atomic.AtomicBoolean mWakeVpBusy =
-            new java.util.concurrent.atomic.AtomicBoolean(false);
     /** 本次捕获是否已发起过云端重判（防 VAD 断句与窗超时两条路径重复触发） */
     private volatile boolean mCloudFiredForThisCapture = false;
     /**
@@ -465,7 +295,6 @@ public class WakeService extends Service {
     /** ★ R10 守护 v8：最近一次「按下」的序号与时刻（elapsedRealtime）。 */
     private volatile int mDownSeq = 0;
     private volatile long mDownAt = 0L;
-    private static volatile boolean sV8Seen, sLastLongSilent;
     /** ★ R10 方案 C：长按时掐断正在播的唤醒音（守护 v7 兜底）。 */
     private volatile boolean mAckAbort;
     private volatile MediaPlayer mAckPlayer;
@@ -487,17 +316,12 @@ public class WakeService extends Service {
      * 否则麦克风线程可能继续把音频喂给已关闭的窗。
      */
     private volatile long mCaptureUntil = 0L;
-    /** ★ R14.1：KWS 暂停到此刻（按下 / 捕获窗 + 尾巴）。 */
-    private volatile long mKwsPauseUntil = 0L;
-    private boolean mKwsPausedLogged;
     private volatile long mCaptureFrom = 0L;
     private long mSuppressAsrUntil = 0L;
     private long mSpeechSeenAt = 0L;
     /** ★ volatile：云端重判的回调在主线程置 true，麦克风线程与窗超时 Runnable 都要读 */
     private volatile boolean mGotCommand = false;
     private String mLastPushedAsr = "";
-    /** 上一次打印过的 vosk 原始产出（仅用于抑制重复日志） */
-    private long mKwsBlockedCount = 0L;
 
     /**
      * 本次唤醒若走过声纹兜底，记下它当时的 cos 得分与时刻。
@@ -513,168 +337,6 @@ public class WakeService extends Service {
      * 声纹得分通常 0.6+，不受影响；环境声/旁人声则被拦在这条线外。
      */
     private volatile float mLastWakeVpCos = -1f;    private volatile long mLastWakeVpAt = 0L;
-
-    /**
-     * 把每次"送进声纹"的那段音频落盘 + 打印质量指标。
-     *
-     * <p>起因（本轮核心疑点）：同一人、同一模板，运行时声纹 cos 在 0.148~0.786 之间剧烈
-     * 摆动，而注册质量本身正常（4 段内一致性 0.64）。若阈值/模板有问题，分数应该整体
-     * 偏低而不是"忽高忽低"。忽高忽低只有一个解释：**送进声纹的那段音频，每次包含的
-     * 有效语音不一样多**。
-     *
-     * <p>机制推断：KWS 命中的是可变长的词（实测出现过 比自毙/比西比/HI_BIXBY/嗨比自比/
-     * 黑必自毙），而回溯窗口是固定的 2200ms。命中晚 → 窗口里大半是静音/噪声 → 有效
-     * 语音占比低 → 向量被背景带偏 → cos 掉到 0.1~0.2。命中早 → 窗口正好卡在人声上
-     * → cos 0.6~0.8。
-     *
-     * <p>这个假设必须用真实音频验证，不能靠日志猜。本开关打开后，每段素材写到
-     * {@code files/voiceprint/diag/diag_<时间戳>_<kw>_<cos>.wav}（16k/mono/16bit），
-     * 同时用 {@code [VP-DIAG]} 标签打印 时长/峰值/RMS/有效帧占比/首末非静音位置。
-     * 用 {@code --ez vpdump true} 打开，默认关闭（生产不落盘用户音频）。
-     */
-    private volatile boolean mDiagnoseVp = false;
-
-    /** 诊断落盘目录（voiceprint/diag），懒创建。 */
-    private java.io.File diagDir() {
-        java.io.File d = new java.io.File(getFilesDir(), "voiceprint/diag");
-        if (!d.exists()) {
-            //noinspection ResultOfMethodCallIgnored
-            d.mkdirs();
-        }
-        return d;
-    }
-
-    /**
-     * 把一段即将送进声纹的音频落盘为 wav，并打印能量/有效语音占比指标。
-     *
-     * <p>写 wav 是给"离线复算"用的：拿到文件后可以在 PC 上跑同一份 onnx 模型，
-     * 复现 cos，从而区分"是音频本身差异"还是"模型/代码路径差异"。
-     *
-     * @param pcm 16k/mono/16bit，即将送声纹的完整片段
-     * @param kw  KWS 命中词（用于文件名与日志，可能为 null）
-     */
-    private void dumpVpDiagnostic(short[] pcm, String kw) {
-        if (!com.onesay.assistant.v2.BuildVariant.IS_DEBUG) return;   // r2/fixes 13：用户音频落盘只在 debug 包
-        if (pcm == null || pcm.length == 0) {
-            Log.w(TAG, "[VP-DIAG] pcm 为空，跳过");
-            return;
-        }
-        try {
-            // 指标：峰值 / RMS / 有效帧（|x| > 300 记一帧，按 160 样本=10ms 一帧）
-            int peak = 0;
-            long sq = 0;
-            int frameLen = 160;
-            int frames = pcm.length / frameLen;
-            int voiced = 0;
-            int firstVoiced = -1;
-            int lastVoiced = -1;
-            for (int i = 0; i < pcm.length; i++) {
-                int v = pcm[i];
-                int a = v < 0 ? -v : v;
-                if (a > peak) peak = a;
-                sq += (long) v * v;
-            }
-            for (int f = 0; f < frames; f++) {
-                boolean isV = false;
-                for (int j = 0; j < frameLen; j++) {
-                    int a = pcm[f * frameLen + j];
-                    if (a < 0) a = -a;
-                    if (a > 300) { isV = true; break; }
-                }
-                if (isV) {
-                    voiced++;
-                    if (firstVoiced < 0) firstVoiced = f;
-                    lastVoiced = f;
-                }
-            }
-            double rms = Math.sqrt((double) sq / pcm.length);
-            double voicedPct = frames > 0 ? (voiced * 100.0 / frames) : 0.0;
-
-            String safeKw = kw == null ? "null" : kw.replaceAll("[^A-Za-z0-9_\\u4e00-\\u9fa5]", "");
-            if (safeKw.length() > 12) safeKw = safeKw.substring(0, 12);
-            String name = "diag_" + System.currentTimeMillis() + "_" + safeKw + ".wav";
-            java.io.File out = new java.io.File(diagDir(), name);
-            writeWav16kMono(out, pcm);
-
-            Log.i(TAG, "[VP-DIAG] kw=" + kw
-                    + " samples=" + pcm.length
-                    + " ms=" + (pcm.length * 1000 / 16000)
-                    + " peak=" + peak
-                    + " rms=" + String.format("%.0f", rms)
-                    + " voicedPct=" + String.format("%.1f", voicedPct)
-                    + " firstVoicedMs=" + (firstVoiced < 0 ? -1 : firstVoiced * 10)
-                    + " lastVoicedMs=" + (lastVoiced < 0 ? -1 : lastVoiced * 10)
-                    + " file=" + out.getAbsolutePath());
-        } catch (Throwable t) {
-            Log.w(TAG, "[VP-DIAG] 落盘失败: " + t);
-        }
-    }
-
-    /** 写 16k/mono/16bit PCM wav（44 字节标准头）。 */
-    private static void writeWav16kMono(java.io.File f, short[] pcm) throws java.io.IOException {
-        java.io.DataOutputStream os = new java.io.DataOutputStream(
-                new java.io.BufferedOutputStream(new java.io.FileOutputStream(f)));
-        try {
-            int dataLen = pcm.length * 2;
-            byte[] hdr = new byte[44];
-            writeAscii(hdr, 0, "RIFF");
-            writeLe32(hdr, 4, 36 + dataLen);
-            writeAscii(hdr, 8, "WAVE");
-            writeAscii(hdr, 12, "fmt ");
-            writeLe32(hdr, 16, 16);
-            writeLe16(hdr, 20, 1);      // PCM
-            writeLe16(hdr, 22, 1);      // mono
-            writeLe32(hdr, 24, 16000);
-            writeLe32(hdr, 28, 32000);  // byte rate
-            writeLe16(hdr, 32, 2);      // block align
-            writeLe16(hdr, 34, 16);     // bits
-            writeAscii(hdr, 36, "data");
-            writeLe32(hdr, 40, dataLen);
-            os.write(hdr);
-            for (int i = 0; i < pcm.length; i++) {
-                os.write(pcm[i] & 0xFF);
-                os.write((pcm[i] >> 8) & 0xFF);
-            }
-        } finally {
-            os.close();
-        }
-    }
-
-    private static void writeAscii(byte[] b, int off, String s) {
-        for (int i = 0; i < s.length(); i++) b[off + i] = (byte) s.charAt(i);
-    }
-
-    private static void writeLe32(byte[] b, int off, int v) {
-        b[off] = (byte) (v & 0xFF);
-        b[off + 1] = (byte) ((v >> 8) & 0xFF);
-        b[off + 2] = (byte) ((v >> 16) & 0xFF);
-        b[off + 3] = (byte) ((v >> 24) & 0xFF);
-    }
-
-    private static void writeLe16(byte[] b, int off, int v) {
-        b[off] = (byte) (v & 0xFF);
-        b[off + 1] = (byte) ((v >> 8) & 0xFF);
-    }
-
-    /** 供测试探针开启/关闭诊断落盘。 */
-    public void setDiagnoseVp(boolean on) {
-        if (!com.onesay.assistant.v2.BuildVariant.IS_DEBUG) return;   // r2/fixes 13：release 打不开声纹音频落盘
-        mDiagnoseVp = on;
-        Log.i(TAG, "[VP-DIAG] mDiagnoseVp=" + on);
-    }
-
-    /** 清空诊断目录，返回删除文件数（供探针调用）。 */
-    public int clearVpDiagnostic() {
-        int n = 0;
-        java.io.File[] fs = diagDir().listFiles();
-        if (fs != null) {
-            for (java.io.File f : fs) {
-                if (f.delete()) n++;
-            }
-        }
-        Log.i(TAG, "[VP-DIAG] 清理 " + n + " 个诊断文件");
-        return n;
-    }
 
     /** 声纹"明确通过"分界：低于它视为压线通过，超时空候选重判不发云端。 */
     private static final float WAKE_VP_WEAK_COS = 0.55f;
@@ -750,65 +412,6 @@ public class WakeService extends Service {
         return sInstance;
     }
 
-    // ---------------------------------------------------------------- 声纹录制（2026-10-04）
-    //
-    // 面板「录制声纹」按钮的两态入口。用户自己控制节奏（自己按、自己说、自己停），
-    // 音频只在本机算 embedding —— 与"唤醒音频永不上行"的隐私红线同源，此处不碰任何网络。
-    // 单人语义：面板固定以 "owner" 注册，每次录制覆盖。
-
-    /** 开始录制。返回 false = 服务未就绪（麦克风不可用）。 */
-    public static boolean startVoiceprintRecording() {
-        WakeService s = sInstance;
-        return s != null && s.beginVpRecording();
-    }
-
-    /**
-     * 停止录制并取走 PCM。
-     *
-     * @return 16k/mono/16bit LE 字节流；null = 服务未就绪。
-     */
-    public static byte[] stopVoiceprintRecording() {
-        WakeService s = sInstance;
-        return (s == null) ? null : s.endVpRecording();
-    }
-
-    /** 本次录制已攒的音频时长（毫秒）—— 供面板实时计时显示。未录制时返回 0。 */
-    public static long getVoiceprintRecordedMs() {
-        WakeService s = sInstance;
-        if (s == null || s.mVpRecBuffer == null) {
-            return 0L;
-        }
-        return s.mVpRecBuffer.durationMs();
-    }
-
-    /** 停止录制并丢弃数据（面板收起时的清理路径 —— 防麦克风数据继续累积）。 */
-    public static void abortVoiceprintRecording() {
-        WakeService s = sInstance;
-        if (s != null) {
-            s.endVpRecording();
-        }
-    }
-
-    /**
-     * 声纹注册「会话」压制开关的静态入口（App 本体引导流程专用）。
-     * 进入引导 = true（KWS 命中也一律不开窗）；会话结束/中止 = false。
-     */
-    public static void setEnrollSession(boolean on) {
-        WakeService s = sInstance;
-        if (s != null) {
-            s.mEnrollSession = on;
-            s.wakePauseWaiter();   // ★ r2/screenoff-wake：暂停中开始声纹注册 → 读循环立刻恢复录音
-            Log.i(TAG, "[VP] 注册会话压制开关 = " + on);
-        }
-    }
-
-    // ---------------------------------------------------------------- ★ 11-04 相机对话：麦克风旁路
-    /**
-     * 相机对话（{@code ui.live.CameraLiveActivity}）期间借用本服务已开着的麦克风（同一个 AudioRecord，带平台 AEC / NS）：
-     * Android 8 只允许一个 App 录音，另开一个会抢麦或读到静音。旁路期间读循环把每块 PCM 只交给旁路，
-     * <b>KWS / 捕获窗 / 能量门 / 声纹缓冲 / 打断检测一律不跑</b>，唤醒请求一律忽略；助手「暂停」时也照常收音（用户主动开的相机对话）。
-     * PCM 只在内存里转交，不落盘、不进日志。
-     */
     public interface LiveMicTap {
         /** 16 kHz / 16-bit / 单声道；读线程回调，不可阻塞。 */
         void onPcm(short[] buf, int n);
@@ -895,49 +498,6 @@ public class WakeService extends Service {
         return null;
     }
 
-    private boolean beginVpRecording() {
-        if (mAudioRecord == null || mAbort) {
-            return false;
-        }
-        if (mVpRecBuffer == null) {
-            mVpRecBuffer = new com.onesay.assistant.v2.asr.PcmWindowBuffer(SAMPLE_RATE);
-        }
-        mVpRecBuffer.start();
-        mVpRecording = true;
-        wakePauseWaiter();   // ★ r2/screenoff-wake
-        Log.i(TAG, "[VP] 声纹录制开始（上限 " + com.onesay.assistant.v2.asr.PcmWindowBuffer.MAX_SECONDS + "s）");
-        return true;
-    }
-
-    private byte[] endVpRecording() {
-        boolean was = mVpRecording;
-        mVpRecording = false;
-        if (mVpRecBuffer == null) {
-            return null;
-        }
-        mVpRecBuffer.stop();
-        byte[] pcm = mVpRecBuffer.snapshot();
-        Log.i(TAG, "[VP] 声纹录制结束: " + ((pcm == null) ? 0 : pcm.length / 2)
-                + " 样本 / " + mVpRecBuffer.durationMs() + "ms"
-                + (mVpRecBuffer.overflowed() ? "（已达上限被截断）" : "")
-                + (was ? "" : "（本次未在录制态，仅清理）"));
-        return pcm;
-    }
-
-    /**
-     * 本地 vosk 识别链路已整体下线（识别全走云端）。
-     *
-     * <p>本方法保留为**兼容壳**：只剩 debug 探针 vpchk 调用；声纹注册的「字比对」r2/fixes 15 起已明确停用
-     * （见 VoiceprintEnrollController.TEXT_CHECK_ENABLED：换云端会把注册录音传出本机，不做）。恒返回空串。
-     *
-     * @param pcm 16k/mono/16bit LE 字节流（当前实现不消费）
-     * @return 恒为空串
-     */
-    public static String recognizeOffline(byte[] pcm) {
-        return "";
-    }
-
-
     /** ★ arch/voice-sync：收音窗开着（用户可能正在说话 / 录音）→ 应答 / 催一次不出声。 */
     public static boolean isCaptureOpen() {
         WakeService s = sInstance;
@@ -976,7 +536,7 @@ public class WakeService extends Service {
         WakeService s = sInstance;
         long gap = (s == null || s.mLastWakeAt == 0) ? -1 : (s.mCaptureFrom - s.mLastWakeAt);
         StringBuilder sb = new StringBuilder();
-        sb.append("唤醒判定通道 = 本地 sherpa-onnx KWS（零网络）\n");
+        sb.append("唤醒判定通道 = 实体键 / 音量长按（本地唤醒词已下线）\n");
         sb.append("唤醒音频是否上行 = 否（唤醒只播应答音+开窗，无任何 HTTP 调用点）\n");
         // r2/fixes 12：按实际生效的规则描述（来源 / 短提示音 / 按键预录），不再写死「+1100ms」
         WakeTuning tu = s != null ? s.mTuning : null;
@@ -1001,7 +561,7 @@ public class WakeService extends Service {
             sb.append("服务实例 = 未运行（无活动捕获窗）\n");
         } else {
             sb.append("云端开关 = ").append(s.mAsrRouter != null && s.mAsrRouter.config().isEnabled())
-                    .append("，模式 = ").append(s.mAsrRouter == null ? "无" : s.mAsrRouter.getMode().name()).append("\n");
+                    .append("（只走云端，无离线模式）").append("\n"); // [mika-route F] 调度模式（Mode 枚举）已删
             sb.append("◆ 说明：云端只作用于**唤醒之后**捕获窗内的指令音频；唤醒词本身永不上行。\n");
         }
         return sb.toString();
@@ -1052,17 +612,13 @@ public class WakeService extends Service {
 
     /** 「✦ 语音」继续聆听的受理实现（音频链路与唤醒完全一致，仅去掉 UI 重置）。 */
     private synchronized void requestContinueInternal() {
-        if (mVpRecording || mEnrollSession) {
-            Log.i(TAG, "[VP] 声纹注册中，忽略继续聆听请求");
-            return;
-        }
         if (liveTap() != null) {
             Log.i(TAG, "[LIVE-MIC] 相机对话中，忽略继续聆听请求");
             return;
         }
         long now = SystemClock.elapsedRealtime();
-        // ★ device-1102 问题 2：按钮重入防抖（连点 / 抬手抖动在 400 ms 内只受理一次）
-        if (com.onesay.assistant.v2.wake.MicReentry.debounced(mLastWakeReqAt, now)) {
+        // ★ device-1102 问题 2：按钮重入防抖（连点 / 抬手抖动在 400 ms 内只受理一次，内联去重）
+        if (mLastWakeReqAt > 0L && now >= mLastWakeReqAt && now - mLastWakeReqAt < 400L) {
             Log.i(TAG, "[WAKE] 「✦ 语音」400ms 内重复点击，忽略");
             return;
         }
@@ -1117,7 +673,6 @@ public class WakeService extends Service {
     private synchronized void requestWakeInternal(String source, boolean conversation) {
         if (briefSwallowsKey(source)) return;   // ★ BUG-A1 简报闸门（WakeAdmission）
         if (pausedBlocks(source)) return;   // ★ R12 暂停
-        syncGestureFlag(this);   // 记一记开关可能刚被改
         // ★ round3 #3：麦克风还没开录（引擎启动期）→ 排队，开录后补发（所有唤醒来源都汇到这里，一处守卫覆盖全部）
         if (!sMicReady) {
             if (typeFirstOpens(source, conversation)) return;
@@ -1126,22 +681,6 @@ public class WakeService extends Service {
             return;
         }
         if (typeFirstOpens(source, conversation)) return;
-        // ★录制声纹期间**拒绝一切唤醒**（录制与唤醒互斥，用户明确要求）；
-        //   录音功能迁移到 App 本体后，压制范围扩大到"注册会话全程"（含 READY 态，
-        //   防用户提前跟读引导句触发唤醒面板）—— 见 mEnrollSession 注释。
-        //
-        //   为什么必须关：录制引导句本身就是唤醒词（"嗨比西比，现在几点"）——
-        //   不关掉的话，用户每念一句都会触发一次唤醒流程：应答音抢播（把录制音频
-        //   从 Acoustic Shield 里静音掉）、面板被改写、唤醒窗里的命令子句甚至会被
-        //   当成真实指令去执行（"打开相机"就真的打开相机）。
-        //
-        //   wakeOnce()（KWS/vosk 语音）与 requestWake()（实体键等）**全部汇入本方法**，
-        //   所以这一个守卫就覆盖所有唤醒路径。
-        if (mVpRecording || mEnrollSession) {
-            Log.i(TAG, "[VP] 声纹注册" + (mVpRecording ? "录制" : "会话")
-                    + "中，忽略唤醒请求（src=" + source + "）");
-            return;
-        }
         if (liveTap() != null) {
             Log.i(TAG, "[LIVE-MIC] 相机对话中，忽略唤醒请求（src=" + source + "）");
             return;
@@ -1222,20 +761,9 @@ public class WakeService extends Service {
         long wantWindow = (conversation || isKeySource(source)) ? CAPTURE_MS_KEY : CAPTURE_MS;
         armCaptureWindow(now, wantWindow);
         playWakeSounds(alt);
-        requestAssistContext(source);   // ★ r2/sysux P2-2：是默认助理 → 向系统要前台 App 的 AssistStructure（uiautomator 作回退）
         mMainHandler.post(mShowListeningRunnable);
     }
 
-    private void requestAssistContext(String source) {
-        try {
-            boolean opt = mTuning == null || mTuning.assistContextOnWake();
-            if (!com.onesay.assistant.v2.assist.AssistEntryPolicy.wantContextOnWake(opt,
-                    com.onesay.assistant.v2.assist.OneSayVoiceInteractionService.isActive(this), keyguardLockedNow(), source)) return;
-            com.onesay.assistant.v2.assist.OneSayVoiceInteractionService.requestContext(this, source);
-        } catch (Throwable t) {
-            Log.w(TAG, "[ASSIST] 要屏幕上下文失败（回退 uiautomator）: " + t);
-        }
-    }
 
     /** 只延长捕获窗，不重播提示音、不重启音频链路（长按升级场景） */
     private void extendCaptureWindow(long now) {
@@ -1444,10 +972,6 @@ public class WakeService extends Service {
         // 调参中心（须在任何 KWS/声纹读取参数之前初始化）
         mTuning = com.onesay.assistant.v2.wake.WakeTuning.get(this);
         Log.i(TAG, "[TUNING] 唤醒调参中心就绪" + mTuning.dump());
-        // ★ int/1102：唤醒提示音来源（默认读手机上的三星原声 Bixby_BOS；找不到退回方案 A），后台解码一次并缓存
-        com.onesay.assistant.v2.util.Threads.start("wake-cue", new Runnable() {
-            @Override public void run() { WakeCueLoader.init(appCtx); }
-        });
         // 云端 ASR（默认关闭；未配置 key 时 isCloudReady() 恒为 false，链路行为不变）
         mAsrRouter = com.onesay.assistant.v2.asr.AsrRouter.getInstance(this);
         // ★ R14：捕获窗缓冲上限与整段窗上限对齐（20 s；旧 12 s 时续期出来的那段白听）
@@ -1496,7 +1020,6 @@ public class WakeService extends Service {
         if (!sRunning) {
             sRunning = true;
             mAbort = false;
-            startKeyTriggerWatcher();
             // 预先拉起 FloatingSheetService，确保其随进程常驻（getInstance 不返回 null）
             try {
                 Intent fsIntent = new Intent(this, FloatingSheetService.class);
@@ -1641,80 +1164,7 @@ public class WakeService extends Service {
         });
     }
 
-    /**
-     * 按键唤醒的可选精确路径（触发方式 = 原始按键事件）：root / Shizuku 跑 tools/kdaemon/key_daemon.sh，读 getevent，
-     * 每次按下目标键写 files/key.trigger（{@link KeyTrigger}）。这里只在入口打开、触发方式选了原始按键事件时监听，
-     * 两次按下落在时间窗内 = 双击 → 按设置的动作唤起。
-     */
-    private void startKeyTriggerWatcher() {
-        if (!com.onesay.assistant.v2.entry.Entries.canFire(this, com.onesay.assistant.v2.entry.BuiltinEntries.KEY_WAKE)
-                || com.onesay.assistant.v2.entry.keywake.KeyWakeSettings.trigger(this) != com.onesay.assistant.v2.entry.keywake.KeyWake.Trigger.RAW_INPUT) {
-            return;
-        }
-        final File dir = getFilesDir();
-        final File triggerFile = new File(dir, "key.trigger");
-        final com.onesay.assistant.v2.entry.keywake.DoubleTap tap =
-                new com.onesay.assistant.v2.entry.keywake.DoubleTap(com.onesay.assistant.v2.entry.keywake.KeyWakeSettings.windowMs(this));
-        mTriggerObserver = new FileObserver(dir.getAbsolutePath(), FileObserver.CLOSE_WRITE | FileObserver.MOVED_TO) {
-            @Override
-            public void onEvent(int event, String path) {
-                if (!"key.trigger".equals(path)) return;
-                if (!com.onesay.plugin.api.entry.EntryRegistry.canFire(com.onesay.assistant.v2.entry.BuiltinEntries.KEY_WAKE)) return;
-                KeyTrigger kt = KeyTrigger.parse(readSmall(triggerFile));
-                if (kt.kind != KeyTrigger.Kind.PRESS) return;
-                long t = kt.ms > 0 ? kt.ms : SystemClock.elapsedRealtime();
-                if (tap.onPress(t)) {
-                    com.onesay.assistant.v2.entry.keywake.KeyWake.Action a = com.onesay.assistant.v2.entry.keywake.KeyWakeSettings.action(WakeService.this);
-                    Log.i(TAG, "[KEY] 原始按键双击 → " + a.label);
-                    com.onesay.assistant.v2.entry.Entries.fire(WakeService.this, com.onesay.assistant.v2.entry.BuiltinEntries.KEY_WAKE,
-                            com.onesay.assistant.v2.entry.keywake.KeyWake.modeFor(a));
-                }
-            }
-        };
-        mTriggerObserver.startWatching();
-        Log.i(TAG, "按键唤醒（原始按键事件）监听已启动");
-    }
-
-    /**
-     * 有插件要接长按（记一记开着）→ 建 files/bixby.gesture_v2，守护 v7 才把长按写成「long …」；
-     * 没有 → 删掉标记，守护保持旧行为。启动时与每次唤醒时同步（插件开关可能在调试入口里被改）。
-     */
-    public static void syncGestureFlag(Context ctx) {
-        try {
-            File flag = new File(ctx.getFilesDir(), KeyTrigger.GESTURE_FLAG);
-            File v3 = new File(ctx.getFilesDir(), KeyTrigger.GESTURE_FLAG_V3);
-            boolean want = com.onesay.assistant.v2.kernel.FeatureKernel.get().wantsKeyGesture(ctx, "long");
-            if (want && !flag.exists()) {
-                flag.createNewFile();
-                Log.i(TAG, "[KEY] 已建手势标记（长按 → 记一记）");
-            } else if (!want && flag.exists()) {
-                flag.delete();
-                Log.i(TAG, "[KEY] 已删手势标记（长按保持旧行为）");
-            }
-            // ★ R10：v3 标记（守护 v8：按下只预热、松手才算短按 → 长按完全静音）跟 v2 一起建、一起删
-            if (want && !v3.exists()) {
-                v3.createNewFile();
-                Log.i(TAG, "[KEY] 已建 v3 手势标记（守护 v8：松手才唤醒，长按静音）");
-            } else if (!want && v3.exists()) {
-                v3.delete();
-            }
-        } catch (Throwable t) {
-            Log.w(TAG, "[KEY] 手势标记同步失败: " + t.getMessage());
-        }
-    }
-
-    /** ★ R10：最近一次长按是否走的守护 v8（按下没出声、没弹面板）—— 记一记据此省掉等面板退场的 450 ms。 */
-    public static boolean lastLongWasSilent() {
-        return sLastLongSilent;
-    }
-
-    /** ★ R10：收到过守护 v8 的「down」（调试 / 状态用）。 */
-    public static boolean daemonV8Seen() {
-        if (!com.onesay.assistant.v2.BuildVariant.IS_DEBUG) return false;   // r2/fixes 9：debug 驱动专用，release 里是空操作
-        return sV8Seen;
-    }
-
-    /** 长按的触感反馈：一下短促的 tick（权限 VIBRATE 已在清单里）。 */
+            /** 长按的触感反馈：一下短促的 tick（权限 VIBRATE 已在清单里）。 */
     private void vibrateTick() {
         try {
             android.os.Vibrator v = (android.os.Vibrator) getSystemService(Context.VIBRATOR_SERVICE);
@@ -1725,58 +1175,7 @@ public class WakeService extends Service {
         }
     }
 
-    /** 长按：撤销按下时开的唤醒窗与面板，再交给插件（后台线程）。silent = 守护 v8（按下时什么都没出）。 */
-    private void onLongGesture(boolean silent, int seq) {
-        vibrateTick();
-        if (!silent) abortAckSound();   // 方案 C：守护 v7 时唤醒音已经在放 → 掐断
-        cancelCaptureFromUi();
-        mMainHandler.removeCallbacks(mShowListeningRunnable);
-        // 只把 mCaptureUntil 清 0 不够 —— 按下时挂的到期回调 12 s 后照跑「指令窗超时闭合」，
-        //   走 notifyCaptureMiss 可能把「没听清」面板又弹出来。长按 = 这一窗作废：撤掉到期回调，按「已收到指令」收口。
-        mMainHandler.removeCallbacks(mWindowExpiredRunnable);
-        mGotCommand = true;
-        mCaptureUntil = 0;
-        onCaptureClosed("长按");
-        FloatingSheetService.hide(this);
-        dispatchKeyGesture(getApplicationContext(), "long", seq);
-    }
-
-    /** 冷启动（守护 -e gesture long 拉起 Activity）用：没有守护 seq。 */
-    public static void dispatchKeyGesture(final Context app, final String gesture) {
-        dispatchKeyGesture(app, gesture, 0);
-    }
-
-    /** 按键手势（long / hold）的唯一汇合点：冷启动 Activity 与按键文件热路径共用。seq = 守护按键序号（不知道传 0）。 */
-    static void dispatchKeyGesture(final Context app, final String gesture, final int seq) {
-        com.onesay.assistant.v2.util.Threads.start("key-gesture", new Runnable() {
-            @Override public void run() {
-                // 长按也遵守「简报播放中按键 = 只停简报」——不交插件（记一记 / 随口记都不启动）
-                if (WakeAdmission.briefSwallows(app, WakeAdmission.gestureSource(gesture), seq)) return;
-                if (AssistantPause.blocks(AssistantPause.isPaused(app), "gesture-" + gesture)) {
-                    Log.i(TAG, "[PAUSE] 助手已暂停，忽略按键手势 " + gesture);
-                    return;
-                }
-                boolean handled = com.onesay.assistant.v2.kernel.FeatureKernel.get().onKeyGesture(app, gesture);
-                Log.i(TAG, "[KEY] 手势 " + gesture + (handled ? " 已由插件处理" : " 没有插件处理（忽略）"));
-            }
-        });
-    }
-
-    private static String readSmall(File f) {
-        java.io.FileInputStream in = null;
-        try {
-            in = new java.io.FileInputStream(f);
-            byte[] b = new byte[64];
-            int n = in.read(b);
-            return n > 0 ? new String(b, 0, n, "UTF-8") : "";
-        } catch (Throwable t) {
-            return "";
-        } finally {
-            if (in != null) try { in.close(); } catch (Throwable ignored) {}
-        }
-    }
-
-    /** ★ R10 随口记（按住 ≥ 2 s）：开一个正常的收音窗（有应答音 = 「现在说」），下一句由记一记插件在面板入口截走。 */
+        /** ★ R10 随口记（按住 ≥ 2 s）：开一个正常的收音窗（有应答音 = 「现在说」），下一句由记一记插件在面板入口截走。 */
     public static void requestSuikoujiListen() {
         WakeService s = sInstance;
         if (s == null) return;
@@ -1822,7 +1221,6 @@ public class WakeService extends Service {
             sStatus = "正在初始化语音引擎...";
             updateNotification(sStatus);
 
-            initKws();
 
             int minBuf = AudioRecord.getMinBufferSize(16000,
                     AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT);
@@ -1904,238 +1302,15 @@ public class WakeService extends Service {
         }
     }
 
-    private void initKws() {
-        // OneSay 开源版：本地唤醒词是可选功能，默认关；开了也要用户自己填了唤醒词才初始化（不内置任何唤醒词）。
-        android.content.SharedPreferences wwSp = getSharedPreferences(WakeWords.PREFS, MODE_PRIVATE);
-        final String userWords = wwSp.getString(WakeWords.KEY_LINES, "");
-        if (!wwSp.getBoolean(WakeWords.KEY_ENABLED, WakeWords.ENABLED_DEFAULT) || WakeWords.validate(userWords, null) != null) {
-            Log.i(TAG, "本地唤醒词未开启或未填写（默认关）：只用按钮 / 默认助理唤醒");
-            mKws = null;
-            mKwsStream = null;
-            return;
-        }
-        try {
-            File kwsDir = new File(getFilesDir(), "kws");
-            File verFile = new File(kwsDir, ".ver");
-            if (!kwsDir.exists() || !verFile.exists()) {
-                deleteTree(kwsDir);
-                unpackZip(ASSET_KWS, "kws");
-                FileOutputStream fo = new FileOutputStream(verFile);
-                fo.write(KWS_VER.getBytes("UTF-8"));
-                fo.close();
-                Log.i(TAG, "sherpa-onnx KWS 模型解压完成");
-            }
 
-            // 外置关键词表落盘（覆盖 zip 内的 keywords.txt）。
-            //   单独版本戳，与模型包版本解耦 —— 以后只调词表就递增 KWS_KEYWORDS_VER 即可。
-            String tokErr = WakeWords.validate(userWords, readTokens(new File(kwsDir, "tokens.txt")));
-            if (tokErr != null) throw new IllegalArgumentException("唤醒词无效：" + tokErr);
-            applyExternalKeywords(kwsDir, userWords);
-
-            String enc = new File(kwsDir, "encoder.onnx").getAbsolutePath();
-            String dec = new File(kwsDir, "decoder.onnx").getAbsolutePath();
-            String joi = new File(kwsDir, "joiner.onnx").getAbsolutePath();
-            String tok = new File(kwsDir, "tokens.txt").getAbsolutePath();
-            String kw = new File(kwsDir, "keywords.txt").getAbsolutePath();
-
-            com.k2fsa.sherpa.onnx.KeywordSpotterConfig cfg =
-                    com.k2fsa.sherpa.onnx.KeywordSpotterConfig.builder()
-                            .setFeatureConfig(com.k2fsa.sherpa.onnx.FeatureConfig.builder()
-                                    .setSampleRate(16000).setFeatureDim(80).build())
-                            .setOnlineModelConfig(com.k2fsa.sherpa.onnx.OnlineModelConfig.builder()
-                                    .setTransducer(com.k2fsa.sherpa.onnx.OnlineTransducerModelConfig.builder()
-                                            .setEncoder(enc).setDecoder(dec).setJoiner(joi).build())
-                                    .setTokens(tok)
-                                    .setNumThreads(1)
-                                    .setDebug(false)
-                                    .build())
-                            .setKeywordsFile(kw)
-                            // **全局值必须与行内值同量纲**。
-                            //
-                            //   keywords.txt 每条都带行内 {:boost #threshold}
-                            //   （主路径 9.0/0.05 → 中文兜底 7.0/0.25，见该文件头部实测）。
-                            //   sherpa-onnx 会**优先使用行内值**，全局值只作为回落。
-                            //
-                            //   ★★ 实测教训（离线复算）：行内 boost 是**替代**全局值而非叠加，
-                            //   且有效区间极窄（1.0~5.0 命中 0/8，7.5~9.0 命中 1/8，
-                            //   12.0+ 反而回落 0/8）。所以全局回落值取有效下界 7.5 ——
-                            //   若按 sherpa 官方默认 1.0 设置，任何漏写行内值的条目
-                            //   都会掉进"低 boost 无效区"，表现为彻底唤不醒。
-                            .setKeywordsScore(mTuning.kwsScore())
-                            .setKeywordsThreshold(mTuning.kwsThreshold())
-                            .setMaxActivePaths(20)
-                            .setNumTrailingBlanks(2)
-                            .build();
-
-            mKws = new com.k2fsa.sherpa.onnx.KeywordSpotter(cfg);
-            mKwsStream = mKws.createStream();
-            Log.i(TAG, "sherpa-onnx KWS 唤醒引擎初始化就绪");
-
-        } catch (Throwable t) {
-            Log.e(TAG, "KWS 初始化异常，唤醒词不可用（按键唤醒照常）: " + t.getMessage(), t);
-            mKws = null;
-            mKwsStream = null;
-        }
-    }
-
-
-    /**
-     * ★ r2/screenoff-wake：一块 PCM 喂 KWS（原读循环里的整段，原样搬出来：AGC → acceptWaveform → decode → 命中裁决）。
-     * @return 本块是否命中唤醒词
-     */
-    private boolean feedKwsChunk(short[] buf, int read, long now) {
-        boolean hit = false;
-        try {
-            // 每 ~10s 刷新一次噪声分级（仅在变化时打日志）。
-            if ((++mEnvLogCnt % ENV_LOG_EVERY_FRAMES) == 1) {
-                refreshEnvNoiseLevel();
-            }
-            // 喂 KWS 前先做自适应增益（详见 KWS_AGC_* 常量）。
-            //   注意边界：这里只变换 **KWS 的输入副本** —— 上方滚动缓冲、下方
-            //   声纹录制缓冲、云端 ASR 缓冲与能量门用的全部是原始 buf。
-            //   也就是说"放大的只是 KWS 这只耳朵"，所有裁决链仍看真实电平。
-            float peak = 0f;
-            for (int i = 0; i < read; i++) {
-                int v = buf[i];
-                if (v < 0) v = -v;
-                if (v > peak) peak = v;
-            }
-            float pk = peak / 32768.0f;
-            // ★ P0-4：目标峰值外置（探针 --es wakecfg "agc_target=0.5" 可调）
-            final float agcTarget = (mTuning != null) ? mTuning.agcTargetPeak() : KWS_AGC_TARGET_PEAK;
-            float want;
-            if (pk < KWS_AGC_SILENCE_PEAK) {
-                want = 1.0f;   // 绝对静音：不抬本底
-            } else if (pk >= agcTarget) {
-                want = 1.0f;   // 已达标（近场）：不动，防削波
-            } else {
-                want = agcTarget / pk;
-                if (want > KWS_AGC_MAX_GAIN) want = KWS_AGC_MAX_GAIN;
-            }
-            mKwsAgcGain += (want - mKwsAgcGain) * KWS_AGC_SMOOTH;
-
-            // ★ R14（diag C6）：复用 KWS 输入缓冲（读循环每 100 ms 一帧，长度基本恒定），不再每帧 new float[]
-            float[] fBuf = mKwsF;
-            if (fBuf == null || fBuf.length != read) mKwsF = fBuf = new float[read];
-            float g = mKwsAgcGain;
-            for (int i = 0; i < read; i++) {
-                float s = buf[i] / 32768.0f * g;
-                if (s > 1f) s = 1f;
-                if (s < -1f) s = -1f;
-                fBuf[i] = s;
-            }
-            if ((++mKwsAgcLogCnt % KWS_AGC_LOG_EVERY) == 1) {   // 每 ≈60s 一条，不刷屏
-                Log.i(TAG, "[KWS-AGC] gain=" + String.format("%.2f", g)
-                        + " 帧峰值=" + String.format("%.3f", pk));
-            }
-
-            mKwsStream.acceptWaveform(fBuf, 16000);
-            while (mKws.isReady(mKwsStream)) {
-                mKws.decode(mKwsStream);
-            }
-
-            com.k2fsa.sherpa.onnx.KeywordSpotterResult kr = mKws.getResult(mKwsStream);
-            String kw = (kr != null) ? kr.getKeyword() : "";
-            if (kw != null && kw.length() > 0) {
-                hit = true;
-                mKws.reset(mKwsStream);
-                // ★ 缺陷修复（2026-10-02）：原先此处硬性要求 isSpeech（即 rms > 350 硬门限），
-                //   轻声细语/远场唤醒时神经网已 100% 命中，却因瞬时能量不足被自己的门吞掉。
-                // ★ R14：捕获窗内 processFrame 的返回值改按捕获窗判据，KWS 硬门改看 hardRecent（= 旧语义）
-                boolean hardOk = mEnergyGate.hardRecent(now);
-                boolean softOk = mEnergyGate.isSoftSpeech();
-
-                if (now - mLastWakeAt <= 2500) {
-                    Log.i(TAG, "[KWS] 命中唤醒词但处于 2500ms 防重入期，忽略: " + kw);
-                } else if (speakerGateActive()) {
-                    // ★P0-2（对标高通 SecondStageUV.threshold）：
-                    //   **声纹升格为并列第二级** —— 不再只当"能量门拦下后的兜底"。
-                    //
-                    //   成熟方案的做法（魅族 21 Pro 实测举证）：
-                    //     一阶关键词判定**故意放宽**（宁可误报），
-                    //     二阶用 TIUV 声纹确认"是不是主人"（SecondStageUV.threshold）。
-                    //     两级分离，各自专注：一阶管召回，二阶管精度。
-                    //
-                    //   我们的旧做法是"单级 + 兜底"：能量门放行就直接唤醒（跳过声纹），
-                    //   只有能量门拦下才用声纹。问题是能量门只能回答"是不是人声"，
-                    //   答不了"是不是主人"——远场轻声的真主人照样被它拦掉（这就是
-                    //   "喊了没反应"），而近场的他人/电视声音反而直接放行（误唤醒）。
-                    //
-                    //   现在：**只要声纹可用且已注册，判定权就交给声纹**（不论能量门结果）。
-                    //   能量门从"门槛"降级为"参考"（仍打进日志供分析）。
-                    //   未注册声纹 / 引擎不可用 → 走下面的旧逻辑，零回退。
-                    mKwsBlockedCount++;   // 复用计数器：统计"经声纹终审"的次数
-                    Log.i(TAG, "[KWS] 命中唤醒词: " + kw + " (硬门=" + hardOk
-                            + ", 软门=" + softOk + ") → 交声纹终审（P0-2 第二级）");
-                    trySpeakerVerifiedWake(kw);
-                } else if (envAccept(hardOk, softOk)) {
-                    Log.i(TAG, "[KWS] 命中唤醒词: " + kw + " (硬门=" + hardOk
-                            + ", 软门=" + softOk
-                            + ", 噪声=" + noiseLevelName(mEnvNoiseLevel)
-                            + ", 软接受加成=" + String.format("%.2f", envAcceptBonusSoft())
-                            + ")");
-                    wakeOnce();
-                } else {
-                    // 能量门拦下 → **声纹兜底**（旧路径）。
-                    //   仅在"未注册声纹 / 引擎不可用"时才会走到这里（见 speakerGateActive）。
-                    //   实测（02:42~02:46 日志）：主人 5 次真实唤醒因远场/轻声
-                    //   被能量门吞掉 —— 这就是"喊了没反应"的直接来源。
-                    //   能量门只是粗糙的"是不是人声"判据；声纹能精确回答"是不是主人"，
-                    //   所以这一档交给声纹接管：通过 → 补唤醒（召回↑）；不通过 → 真忽略。
-                    mKwsBlockedCount++;
-                    Log.i(TAG, "[KWS] 命中但能量门未过 kw=" + kw
-                            + " → 转入声纹兜底验证（累计拦下=" + mKwsBlockedCount + "）");
-                    trySpeakerVerifiedWake(kw);
-                }
-            }
-        } catch (Throwable t) {
-            Log.w(TAG, "KWS 处理异常: " + t.getMessage());
-        }
-        return hit;
-    }
-
-    /** ★ r2/screenoff-wake：息屏能量门刚打开 —— reset 流，把最近 prerollMs（含本帧）按 100 ms 一块补喂；命中即停。 */
-    private void replayPrerollIntoKws(short[] buf, int read, long now) {
-        try { mKws.reset(mKwsStream); } catch (Throwable ignore) {}
-        int want = (mScreenPolicy != null) ? mScreenPolicy.prerollSamples(SAMPLE_RATE, WAKE_VP_BUF_CAPACITY) : 0;
-        short[] pre = (mWakeRollingBuf != null && want > 0) ? mWakeRollingBuf.snapshotLast(want) : null;
-        if (pre == null || pre.length == 0) {
-            feedKwsChunk(buf, read, now);
-            return;
-        }
-        if (mScreenPolicy != null && !mScreenPolicy.screenOn()) {
-            Log.i(TAG, "[SCREEN-KWS] 息屏听到人声 → 开门，补喂预滚 " + (pre.length * 1000 / SAMPLE_RATE) + "ms");
-        }
-        short[] chunk = new short[CHUNK_SAMPLES];
-        for (int off = 0; off < pre.length; off += CHUNK_SAMPLES) {
-            int n = Math.min(CHUNK_SAMPLES, pre.length - off);
-            System.arraycopy(pre, off, chunk, 0, n);
-            if (feedKwsChunk(chunk, n, now)) break;
-        }
-    }
-
-    /** 息屏门统计：息屏时每 5 分钟一条。 */
-    private void maybeLogScreenGate(long now) {
-        if (mScreenPolicy == null || mScreenPolicy.screenOn()) return;
-        if (now - mScreenGateLogAt < 300000L) return;
-        mScreenGateLogAt = now;
-        Log.i(TAG, "[SCREEN-KWS] " + mScreenPolicy.stats());
-    }
-
-    /** 3. 麦克风流式采集主循环 */
+                /** 3. 麦克风流式采集主循环 */
     private void micLoop() {
         short[] buf = new short[CHUNK_SAMPLES];
 
-        // 滚动缓冲（KWS 命中时回溯唤醒词音频，做声纹验证）。
-        //   纯本机内存、纯本机计算 —— 与"唤醒音频永不上行"的隐私红线完全同向（不上传）。
-        if (mWakeRollingBuf == null) {
-            mWakeRollingBuf = new com.onesay.assistant.v2.wake.RollingAudioBuffer(WAKE_VP_BUF_CAPACITY);
-        }
-
         while (!mAbort && mAudioRecord != null) {
-            // ★ r2/screenoff-wake：暂停即真暂停（声纹注册 / 暂停前已开的捕获窗例外，收完再停）
-            if (ScreenOffPolicy.micShouldPause(mPausedCached, mVpRecording || liveTap() != null, mEnrollSession,
-                    SystemClock.elapsedRealtime() < mCaptureUntil, liveOwnMicActive()) || listenGateClosed()) {
+            // ★ r2/screenoff-wake：暂停即真暂停（暂停前已开的捕获窗例外，收完再停）
+            if (ScreenOffPolicy.micShouldPause(mPausedCached, liveTap() != null, false,
+                    SystemClock.elapsedRealtime() < mCaptureUntil, liveOwnMicActive())) {
                 if (!pauseMicUntilResumed()) break;
                 continue;
             }
@@ -2183,42 +1358,24 @@ public class WakeService extends Service {
             feedBargeIn(buf, read, now);   // ★ r2/sysux P1-3：播报中说话打断（只在播报中、窗没开时生效）
 
             // ★ D1：按键预录 —— 块尾落在 (唤醒, R14 起点] 的帧先进预录缓存（起点之前的样本在 offer 里就丢掉）。
-            //   不 continue：非抑制期照旧喂能量门 / KWS（与 R14 一致）；抑制期照旧什么都不喂。
+            //   不 continue：非抑制期照旧喂能量门（与 R14 一致）；抑制期照旧什么都不喂。
             if (mPreRoll.armed()) {
-                if (mVpRecording || now >= mCaptureUntil) {
-                    mPreRoll.disarm();   // 窗关了 / 声纹录制：预录作废（只在内存里，直接清掉）
+                if (now >= mCaptureUntil) {
+                    mPreRoll.disarm();   // 窗关了：预录作废（只在内存里，直接清掉）
                 } else if (mPreRoll.wants(now)) {
                     mPreRoll.offer(buf, read, now);
                 }
             }
 
             // ★ 核心防线 1：扬声器应答声播放期及余音衰减期（Acoustic Shield）
-            // 只要扬声器正在发声，严禁将采集数据喂给 Vosk、KWS 及能量门，彻底切断声学自激链路！
+            // 只要扬声器正在发声，严禁将采集数据喂给能量门，彻底切断声学自激链路！
             boolean isSuppressed = mIsPlayingAckSound || (now < mAckSoundEndAt);
             if (isSuppressed) {
                 // ★ R14（diag P1-2）：提示音期间麦克风数据<b>不再整段丢弃</b> —— 隐私起点之后的帧照常进识别缓冲 / 流式会话
-                //   （用户开口早了，开头几个字不再被吞；AEC 开着）。但仍不喂 KWS、能量门、声纹滚动缓冲：
+                //   （用户开口早了，开头几个字不再被吞；AEC 开着）。但仍不喂能量门：
                 //   自家提示音不能被当成人声去断句 / 续期 / 唤醒。
-                if (!mVpRecording && now > mCaptureFrom && now < mCaptureUntil) {
+                if (now > mCaptureFrom && now < mCaptureUntil) {
                     appendCaptureChunk(buf, read);   // ★ D1：第一块会先接上（剔过回声的）按键预录
-                }
-                continue;
-            }
-
-            // 滚动保留最近 ~2.5s 真实麦克风音频
-            //   （只进内存、只用于本机声纹验证，不上传、不落盘）。
-            //   位置在 Acoustic Shield 之后 —— 我方应答音不会被卷进来。
-            if (mWakeRollingBuf != null) {
-                mWakeRollingBuf.append(buf, read);
-            }
-
-            // ★录制期间**只攒声纹缓冲，其余一切全部跳过** ——
-            //   捕获窗 PCM（防引导句被送云端识别/提交）、KWS、vosk、能量门、VAD 全不跑。
-            //   独立缓冲，不影响云端 ASR 的 mPcmBuffer 语义；位置在 Acoustic Shield 之后，
-            //   扬声器自激期（应答音）的音频不会被录进声纹。
-            if (mVpRecording) {
-                if (mVpRecBuffer != null) {
-                    mVpRecBuffer.append(buf, read);
                 }
                 continue;
             }
@@ -2235,31 +1392,6 @@ public class WakeService extends Service {
             try {
                 isSpeech = mEnergyGate.processFrame(buf, read);
             } catch (Throwable ignore) {}
-
-            // 2. sherpa-onnx KWS 唤醒主路
-            // ★ R14.1 卡顿：KWS 常驻占一个核的 60–80 %（10-15 实测，load≈8）。唤醒会话期间（按下 → 捕获窗 → 关窗后 2 s）
-            //   不再跑 KWS —— 此时本来就不接受再次唤醒（2.5 s 防重入 + 捕获窗内命中也只会被忽略/打断），CPU 让给动画 / RenderThread。
-            //   恢复时 reset 流，避免把暂停前后两段拼成一个假关键词。
-            if (mCaptureUntil > now) mKwsPauseUntil = Math.max(mKwsPauseUntil, now + CaptureSessionPolicy.KWS_RESUME_TAIL_MS);
-            boolean kwsPaused = CaptureSessionPolicy.kwsPaused(now, mCaptureUntil, mKwsPauseUntil);
-            if (kwsPaused != mKwsPausedLogged) {
-                mKwsPausedLogged = kwsPaused;
-                if (!kwsPaused && mKws != null && mKwsStream != null) {
-                    try { mKws.reset(mKwsStream); } catch (Throwable ignore) {}
-                }
-                Log.i(TAG, kwsPaused ? "[KWS] 唤醒会话中：暂停 KWS（让出 CPU 给界面动画）" : "[KWS] 会话结束：恢复 KWS（流已 reset）");
-            }
-            if (!kwsPaused && mKws != null && mKwsStream != null) {
-                // ★ r2/screenoff-wake：息屏能量前置门 —— 亮屏恒 FEED（与改动前逐帧一致）；息屏安静 SKIP（不跑 KWS）；
-                //   息屏由安静转为有人声 ACTIVATE：reset 流 + 补喂滚动缓冲里最近 ~1.5 s（已含本帧），唤醒词开头不被吃掉。
-                int gate = (mScreenPolicy != null) ? mScreenPolicy.onFrame(now, buf, read) : ScreenOffPolicy.FEED;
-                if (gate == ScreenOffPolicy.ACTIVATE) {
-                    replayPrerollIntoKws(buf, read, now);
-                } else if (gate == ScreenOffPolicy.FEED) {
-                    feedKwsChunk(buf, read, now);
-                }
-                maybeLogScreenGate(now);
-            }
 
             // 2.5 ★★ 能量门断句 —— 本地 vosk 识别链路已整体下线，本块是**唯一的断句/提交路径**。
             //
@@ -2342,221 +1474,6 @@ public class WakeService extends Service {
     }
 
     /**
-     * 语音唤醒（KWS 神经网络命中 / ASR 文本命中）。
-     * 与按键唤醒共用同一个幂等入口——避免"KWS 已唤醒、ASR 又判一次"造成重复开窗。
-     */
-    private void wakeOnce() {
-        requestWakeInternal(SRC_VOICE, false);
-    }
-
-    // ================= 声纹兜底 =================
-
-    /**
-     * 能量门拦下的 KWS 命中 → **声纹兜底判定**（"拿特征把唤醒敏感度拉高"的落点）。
-     *
-     * <p>为什么：能量门只能回答"是不是人声"，回答不了"是不是主人"。实测
-     * （02:42~02:46 日志）主人 5 次真实唤醒被它吞掉（远场/轻声时瞬时能量不足）——
-     * 这就是"喊了没反应"的直接来源。声纹能精确回答"是不是主人"，于是把这一档
-     * 交还给它做最终裁决：<b>声纹通过 → 补唤醒（召回↑）；不通过 → 真忽略（防旁人/电视）</b>。
-     *
-     * <p>安全边界（缺一不动原逻辑）：
-     * <ul>
-     *   <li>声纹引擎不可用 → 忽略（保持原行为）</li>
-     *   <li>未注册 owner → 忽略（保持原行为，新用户零影响）</li>
-     *   <li>回溯音频 < 1.2s（缓冲刚起步）→ 忽略</li>
-     * </ul>
-     *
-     * <p>验证在独立线程执行（2.2s 音频约 0.6~0.8s），绝不阻塞采集线程；
-     * {@link #mWakeVpBusy} 保证同一时刻只有一条验证在跑。
-     * 每次验证都把 **cos 裸分数** 打进日志 —— 这就是阈值"专项拟合"的数据来源。
-     */
-    private void trySpeakerVerifiedWake(final String kw) {
-        final com.onesay.assistant.v2.asr.SpeakerVerifier sv =
-                com.onesay.assistant.v2.asr.SpeakerVerifier.get(getApplicationContext());
-        if (!sv.isAvailable()) {
-            Log.i(TAG, "[KWS-VP] 声纹引擎不可用，维持原逻辑（忽略）");
-            return;
-        }
-        if (!sv.hasName("owner")) {
-            Log.i(TAG, "[KWS-VP] 未注册声纹，维持原逻辑（忽略）");
-            return;
-        }
-        if (mWakeRollingBuf == null) return;
-
-        final short[] pcm = mWakeRollingBuf.snapshotLast(WAKE_VP_WINDOW_MS * SAMPLE_RATE / 1000);
-        if (pcm == null || pcm.length < WAKE_VP_MIN_SAMPLES) {
-            Log.i(TAG, "[KWS-VP] 回溯音频不足（"
-                    + (pcm == null ? 0 : pcm.length / 16) + "ms < 1.2s），放弃声纹兜底");
-            return;
-        }
-        if (!mWakeVpBusy.compareAndSet(false, true)) {
-            Log.i(TAG, "[KWS-VP] 上一条验证仍在进行，忽略本次（kw=" + kw + "）");
-            return;
-        }
-        final float threshold = getWakeVpThreshold();
-        com.onesay.assistant.v2.util.Threads.start("wake-vp-verify", new Runnable() {
-            @Override
-            public void run() {
-                long t0 = SystemClock.elapsedRealtime();
-                try {
-                    // 把送进声纹的这段音频落盘 + 打印质量指标。
-                    //   起因：运行时 cos 波动极大（0.148 ~ 0.786，同一人同一模板），
-                    //   怀疑"KWS 命中时刻不定 → 2200ms 窗口里有效语音占比剧烈波动"。
-                    //   必须用真实数据验证，不能靠猜。开关：--ez vpdump true
-                    if (com.onesay.assistant.v2.BuildVariant.IS_DEBUG && mDiagnoseVp) {   // r2/fixes 13
-                        dumpVpDiagnostic(pcm, kw);
-                    }
-                    float[] samples = new float[pcm.length];
-                    for (int i = 0; i < pcm.length; i++) samples[i] = pcm[i] / 32768.0f;
-                    final float[] emb = sv.extractFromSamples(samples, SAMPLE_RATE);
-                    if (emb == null) {
-                        Log.i(TAG, "[KWS-VP] 回溯=" + (pcm.length / 16) + "ms 提向量失败，忽略");
-                        return;
-                    }
-                    float score = sv.scoreName("owner", emb);
-                    boolean ok = score >= threshold;
-                    long cost = SystemClock.elapsedRealtime() - t0;
-                    Log.i(TAG, "[KWS-VP] 声纹兜底 kw=" + kw
-                            + " 回溯=" + (pcm.length / 16) + "ms"
-                            + " cos=" + String.format("%.3f", score)
-                            + " 阈值=" + String.format("%.2f", threshold)
-                            + " 耗时=" + cost + "ms"
-                            + " → " + (ok ? "通过，补唤醒" : "不通过，忽略"));
-                    if (ok && !mAbort) {
-                        // 把本次判定的得分记下来 —— 后续"指令窗超时、无有效
-                        //   指令"时的云端重判会拿它当身份前提（见 WAKE_VP_WEAK_COS）。
-                        mLastWakeVpCos = score;
-                        mLastWakeVpAt = SystemClock.elapsedRealtime();
-                        wakeOnce();
-                    }
-                } catch (Throwable t) {
-                    Log.w(TAG, "[KWS-VP] 验证异常: " + t);
-                } finally {
-                    mWakeVpBusy.set(false);
-                }
-            }
-        });
-    }
-
-    /**
-     * 声纹终审是否可用（决定 KWS 命中后走"声纹终审"还是"能量门直放"）。
-     *
-     * <p>三个前提缺一即返回 false，此时退回旧逻辑（能量门判定 + 声纹兜底）——
-     * 保证"未注册声纹的用户"与"引擎不可用"两种情况下行为完全不变。
-     *
-     * @return true = 声纹可承担第二级终审
-     */
-    private boolean speakerGateActive() {
-        try {
-            com.onesay.assistant.v2.asr.SpeakerVerifier sv =
-                    com.onesay.assistant.v2.asr.SpeakerVerifier.get(getApplicationContext());
-            return sv != null && sv.isAvailable() && sv.hasName("owner");
-        } catch (Throwable t) {
-            return false;
-        }
-    }
-
-    // ================= 环境自适应灵敏度 =================
-
-    /**
-     * 刷新环境噪声分级（由采集线程按间隔调用）。
-     *
-     * <p>对标：小米小爱"嘈杂场景临时调高档"、Open-XiaoAI"按环境噪声自动切换配置"。
-     * 分级只在**变化时**打一条日志，避免刷屏。
-     */
-    private void refreshEnvNoiseLevel() {
-        if (mEnergyGate == null) return;
-        int lvl = mEnergyGate.getNoiseLevel();
-        mEnvNoiseLevel = lvl;
-        if (lvl != mEnvLastLoggedLevel) {
-            mEnvLastLoggedLevel = lvl;
-            Log.i(TAG, "[ENV] 环境噪声分级 → " + noiseLevelName(lvl)
-                    + "（噪声底=" + String.format("%.0f", mEnergyGate.getNoiseFloor())
-                    + "，自适应=" + (envAdaptOn() ? "开" : "关")
-                    + "，本档软接受加成=" + String.format("%.2f", envAcceptBonusSoft()) + "）");
-        }
-    }
-
-    private static String noiseLevelName(int lvl) {
-        switch (lvl) {
-            case 0: return "安静";
-            case 1: return "普通";
-            case 2: return "嘈杂";
-            case 3: return "很吵";
-            default: return "未知(" + lvl + ")";
-        }
-    }
-
-    private boolean envAdaptOn() {
-        return mTuning != null && mTuning.envAdaptEnabled();
-    }
-
-    /**
-     * 环境自适应对"软接受判定"的加成系数（乘法）。
-     *
-     * <p><b>为什么加在"接受判定"而不是 KWS 内部阈值</b>：sherpa-onnx 的关键词阈值
-     * 在引擎构造时固化（行内参数 + 全局值），**无运行时热改接口**，改它必须重建
-     * KeywordSpotter（几十 MB 模型重载，代价不可接受）。因此本工程把环境自适应当作
-     * **命中后的软补偿**：KWS 报命中后，是否放行由本系数参与决定 ——
-     * 效果等价（嘈杂时更容易接受、安静时更严格），但没有引擎重建成本。
-     *
-     * <p>取值：以"普通"档（1）为基准 1.0，每偏离一级按 {@code env_adapt_pct} 调整。
-     * <ul>
-     *   <li>安静（0）→ &lt; 1.0：收紧，抑制安静环境下的误唤醒；</li>
-     *   <li>普通（1）→ 1.0：中性；</li>
-     *   <li>嘈杂（2）/ 很吵（3）→ &gt; 1.0：放宽，保住噪声中的召回。</li>
-     * </ul>
-     * 典型（pct=12）：安静 0.88、普通 1.00、嘈杂 1.12、很吵 1.24。
-     */
-    private float envAcceptBonusSoft() {
-        if (!envAdaptOn()) return 1.0f;
-        int pct = mTuning.envAdaptPct();
-        int delta = mEnvNoiseLevel - 1;          // 相对"普通"档的偏移
-        return 1.0f + (pct / 100.0f) * delta;
-    }
-
-    /**
-     * 一阶（KWS）命中后是否**接受本次唤醒**（未启用声纹终审时的判定）。
-     *
-     * <p>这是"能量门 + 环境自适应"的合成判据，替代原先简单的 {@code hardOk || softOk}：
-     * <ul>
-     *   <li><b>硬门过（hardOk）</b>：确实听到人声 → 任何环境都接受（这是最可信的一档）。</li>
-     *   <li><b>仅软门过（!hardOk && softOk）</b>：低声/远场，门限以下有语音迹象 →
-     *       是否接受**取决于环境噪声**：
-     *       <ul>
-     *         <li>安静环境（分级 0）：<b>拒绝</b> —— 安静时人声信噪比高却仍过不了硬门，
-     *             更可能是远处旁人说话/电视声漏进来，收紧可显著抑制安静环境误唤醒。</li>
-     *         <li>普通及以上（分级 ≥1）：<b>接受</b> —— 噪声本身就会压低瞬时能量，
-     *             此时软门过已属不易，应当放行（召回优先）。</li>
-     *       </ul>
-     *   </li>
-     * </ul>
-     *
-     * <p>注意：本方法**只在声纹终审不可用时**才被调用（见上方调用链）。
-     * 声纹可用时，判定权整体交给二阶声纹，与本方法无关 —— 两级架构不变。
-     *
-     * <p>关闭环境自适应（{@code env_adapt=0}）时退化为 {@code hardOk || softOk}，
-     * 与改造前**逐字等价**（零回退）。
-     */
-    private boolean envAccept(boolean hardOk, boolean softOk) {
-        if (hardOk) return true;
-        if (!softOk) return false;
-        if (!envAdaptOn()) return true;                     // 关闭自适应 → 旧行为
-        return mEnvNoiseLevel >= 1;                          // 安静档（0）拒绝仅软门的命中
-    }
-
-    /**
-     * 唤醒声纹兜底阈值（★ P0-4：改由 WakeTuning 统一管理，可运行时热调）。
-     */
-    private float getWakeVpThreshold() {
-        // mTuning 在 onCreate 里就建好（早于 micLoop）；null 只是防御，回落默认值。
-        // 审计 G1：删掉旧 wake_vp_cfg 兜底——它只在 mTuning == null 时读，实际从不生效。r2/fixes 15：调试探针 setvpthr 改写 WakeTuning 的 vp_pct
-        //   （与这里读的是同一个键），实时生效。
-        int pct = (mTuning != null) ? mTuning.vpThresholdPct() : WakeTuning.DEF_VP_PCT;
-        return pct / 100.0f;
-    }
-
-    /**
      * 开启一次指令捕获窗。
      *
      * @param wantWindowMs 期望的窗长（语音唤醒 {@link #CAPTURE_MS} / 按键长按 {@link #CAPTURE_MS_KEY}）；
@@ -2616,7 +1533,7 @@ public class WakeService extends Service {
 
         // ★ 隐私声明：起点恒为"唤醒时刻 + 1100ms"，即唤醒词与应答音都被排除在上传之外。
         //   这行日志是给真人测试时自查用的 —— 看到它就说明本次唤醒的音频边界是对的。
-        Log.i(TAG, "[PRIVACY] 唤醒判定=本地(sherpa-onnx KWS，零网络)"
+        Log.i(TAG, "[PRIVACY] 唤醒判定=实体键/音量长按（本地唤醒词已下线）"
                 + " | 上传窗起点=唤醒+" + (mCaptureFrom - mLastWakeAt) + "ms"
                 + " | 唤醒词音频在窗外(不上传) | 硬门限=" + WAKE_LOCAL_GUARD_MS + "ms"
                 + (mPreRoll.armed() ? " | 按键预录起点=唤醒+" + (mPreRoll.startAt() - mLastWakeAt) + "ms（剔回声后有人声才接）" : ""));
@@ -2638,12 +1555,6 @@ public class WakeService extends Service {
             if (mGotCommand) return;
             if (com.onesay.assistant.v2.wake.CaptureSessionPolicy.isStale(mWindowGen, mCaptureGen)) {
                 Log.i(TAG, "[CAPTURE] 丢弃迟到的窗到点（会话 #" + mWindowGen + " ≠ 当前 #" + mCaptureGen + "）");
-                return;
-            }
-            // 录制声纹期间窗超时**不提交**（防引导句被当成指令送出去）。
-            //   窗会自然过期；录制结束后用户重新唤醒即可，届时 armCaptureWindow 会覆盖状态。
-            if (mVpRecording) {
-                Log.i(TAG, "[VP] 录制声纹中，捕获窗超时但不提交");
                 return;
             }
             long now = SystemClock.elapsedRealtime();
@@ -3124,13 +2035,11 @@ public class WakeService extends Service {
     // 开关：bixby_asr_cfg/realtime（默认 true）。连续 3 次失败熔断 5 分钟。
 
     private final Object mRtLock = new Object();
-    /** KWS 输入复用缓冲（只在读循环线程用）。 */
-    private float[] mKwsF;
 
     // ==================== ★ D1（lane-d）按键唤醒「提示音期间预录」====================
     //
     // ★ 隐私：预录只在按键之后开始，绝不往前挪 —— 起点 = 唤醒时刻（按键事件之后；守护 v8 是松手那一刻），
-    //   跨过起点的那块麦克风帧，起点之前的样本直接丢；不读常听滚动缓冲 mWakeRollingBuf（那里有按键前的音频）。
+    //   跨过起点的那块麦克风帧，起点之前的样本直接丢。
     //   只给按键唤醒用；唤醒词唤醒、「✦ 语音」继续聆听都不预录，起点照旧（450 / 1100 ms）。开关 key_preroll=0 → 与 R14 完全一致。
     // 流程：armCaptureWindow 武装 → micLoop 把块尾落在 (唤醒, R14 起点] 的帧收进 mPreRoll（不喂能量门 / KWS / 声纹缓冲）→
     //   第一块 R14 捕获帧到来时 appendCaptureChunk 先 flush：ChimeEchoGate 剔除提示音回声，有人声才接到 PCM 缓冲 / 流式会话最前面，
@@ -3939,8 +2848,8 @@ public class WakeService extends Service {
 
     /** 续听窗：不响提示音、不预录、只有光效；起点 = 开窗 + 300 ms 隐私硬门限。没人说 → notifyCaptureMiss 安静收起。 */
     private synchronized void requestFollowUpInternal(String source) {
-        if (mVpRecording || mEnrollSession || mPausedCached) {
-            focusTurnEnd("续听被拒（声纹 / 暂停）");
+        if (mPausedCached) {
+            focusTurnEnd("续听被拒（暂停）");
             return;
         }
         if (liveTap() != null) return;   // ★ 11-04 相机对话中不开面板续听
@@ -4095,8 +3004,8 @@ public class WakeService extends Service {
                 android.media.AudioTrack track = null;
                 try {
                     mAckAbort = false;
-                    short[] pcm = Earcon.wakeChime();   // ★ int/1102：WakeCue 来源（厂商原声 / 方案 A / 旧版）
-                    Log.i(TAG, "[WAKE-CUE] 播放 " + WakeCue.describe());
+                    short[] pcm = Earcon.wakeChime();   // 固定提示音（Mika 路线：WakeCue 已下线）
+                    Log.i(TAG, "[WAKE-CUE] 播放固定提示音");
                     track = new android.media.AudioTrack.Builder()
                             .setAudioAttributes(new android.media.AudioAttributes.Builder()
                                     .setUsage(android.media.AudioAttributes.USAGE_ASSISTANCE_SONIFICATION)
@@ -4333,61 +3242,7 @@ public class WakeService extends Service {
         }
         Log.i(TAG, "[SCREEN] 初始 screenOn=" + mScreenPolicy.screenOn() + " locked=" + mScreenPolicy.keyguardLocked()
                 + " paused=" + mPausedCached + " | " + mScreenPolicy.config());
-        initListenGate();
     }
-
-    // ==================== ★ mic-1118：唤醒词什么时候开麦 ====================
-
-    private void initListenGate() {
-        mCharging = chargingNow();
-        if (mScreenPolicy.screenOn() && !mScreenPolicy.keyguardLocked()) mUnlockedAt = SystemClock.elapsedRealtime();
-        try {
-            mListenPrefsListener = new android.content.SharedPreferences.OnSharedPreferenceChangeListener() {
-                @Override public void onSharedPreferenceChanged(android.content.SharedPreferences sp, String key) {
-                    reevalListen("prefs:" + key);
-                }
-            };
-            MicListenSettings.sp(this).registerOnSharedPreferenceChangeListener(mListenPrefsListener);
-        } catch (Throwable t) {
-            Log.w(TAG, "[MIC-LISTEN] 注册设置监听失败: " + t);
-        }
-        reevalListen("init");
-    }
-
-    private boolean chargingNow() {
-        try {
-            Intent b = registerReceiver(null, new android.content.IntentFilter(Intent.ACTION_BATTERY_CHANGED));
-            int plugged = b == null ? 0 : b.getIntExtra(android.os.BatteryManager.EXTRA_PLUGGED, 0);
-            return plugged != 0;
-        } catch (Throwable t) {
-            return false;
-        }
-    }
-
-    /** 唤醒词判定为「不听」（模式 / 快捷开关）；捕获窗、声纹注册时照样开麦。 */
-    private boolean listenGateClosed() {
-        MicListenPolicy.Decision d = mListen;
-        if (d == null) return false;
-        return !MicListenPolicy.micOpen(d, SystemClock.elapsedRealtime() < mCaptureUntil, mVpRecording || mEnrollSession);
-    }
-
-    /** 屏幕 / 锁屏 / 充电 / 设置 / 定时器变化时重判；变了就叫醒读循环（开麦）或让读循环下一帧停录。 */
-    void reevalListen(String why) {
-        if (mScreenPolicy == null) return;
-        long now = SystemClock.elapsedRealtime();
-        MicListenPolicy.Decision d = MicListenSettings.decide(this, new MicListenPolicy.State(
-                mScreenPolicy.screenOn(), mScreenPolicy.keyguardLocked(), mCharging, mUnlockedAt, now));
-        MicListenPolicy.Decision old = mListen;
-        mListen = d;
-        mMainHandler.removeCallbacks(mListenRecheck);
-        if (d.recheckAt >= 0) mMainHandler.postDelayed(mListenRecheck, Math.max(1000L, d.recheckAt - now + 200L));
-        if (old == null || old.listen != d.listen) {
-            Log.i(TAG, "[MIC-LISTEN] " + d + " ← " + why + " mode=" + MicListenSettings.mode(this));
-        }
-        wakePauseWaiter();
-        updateWakeLock("listen:" + why);
-    }
-
 
     private boolean keyguardLockedNow() {
         try {
@@ -4400,30 +3255,22 @@ public class WakeService extends Service {
 
     private void onScreenIntent(String action) {
         if (action == null || mScreenPolicy == null) return;
-        if (Intent.ACTION_POWER_CONNECTED.equals(action) || Intent.ACTION_POWER_DISCONNECTED.equals(action)) {
-            mCharging = Intent.ACTION_POWER_CONNECTED.equals(action);
-            reevalListen(mCharging ? "power-connected" : "power-disconnected");
-            return;
-        }
         if (Intent.ACTION_SCREEN_OFF.equals(action)) {
             mScreenPolicy.setConfig(screenOffConfig());
             mScreenPolicy.setScreenOn(false);
             mScreenPolicy.setKeyguardLocked(keyguardLockedNow());
             com.onesay.assistant.v2.ui.KeyguardHostActivity.finishIfShowing("screen-off");
-            Log.i(TAG, "[SCREEN] 息屏 → KWS 走能量前置门 | " + mScreenPolicy.stats());
+            Log.i(TAG, "[SCREEN] 息屏 | " + mScreenPolicy.stats());
         } else if (Intent.ACTION_SCREEN_ON.equals(action)) {
             mScreenPolicy.setScreenOn(true);
             mScreenPolicy.setKeyguardLocked(keyguardLockedNow());
-            Log.i(TAG, "[SCREEN] 亮屏 → KWS 恢复逐帧 | " + mScreenPolicy.stats());
+            Log.i(TAG, "[SCREEN] 亮屏 | " + mScreenPolicy.stats());
         } else if (Intent.ACTION_USER_PRESENT.equals(action)) {
             mScreenPolicy.setKeyguardLocked(false);
-            mUnlockedAt = SystemClock.elapsedRealtime();
             Log.i(TAG, "[SCREEN] 已解锁");
         }
         // 没设锁屏密码的机器亮屏即解锁，不一定发 USER_PRESENT
-        if (Intent.ACTION_SCREEN_ON.equals(action) && !mScreenPolicy.keyguardLocked()) mUnlockedAt = SystemClock.elapsedRealtime();
         updateWakeLock("screen:" + action.substring(action.lastIndexOf('.') + 1));
-        reevalListen("screen:" + action.substring(action.lastIndexOf('.') + 1));
     }
 
     /** 暂停开关变了（prefs 监听 / 控制台回调）：刷新缓存、叫醒读循环、调整唤醒锁。 */
@@ -4457,14 +3304,11 @@ public class WakeService extends Service {
         }
         boolean forLive = liveOwnMicActive();
         sLiveMicReleased = forLive;
-        boolean byGate = !forLive && !mPausedCached && listenGateClosed();
         Log.i(TAG, forLive ? "[LIVE-MIC] 相机对话自己开麦 → 本服务已停止录音、不跑 KWS"
-                : byGate ? "[MIC-LISTEN] 唤醒词不需要听（" + (mListen != null ? mListen.reason : "") + "）→ 已停止录音，麦克风指示随之熄灭"
-                : "[PAUSE] 助手已暂停 → 已停止录音、不跑 KWS");
+                : "[PAUSE] 助手已暂停 → 已停止录音");
         mMicState.onStopped("暂停");   // 相机对话让出麦克风也记作暂停（同一把锁逻辑）
         updateWakeLock("mic-paused");
-        while (!mAbort && (ScreenOffPolicy.micShouldPause(mPausedCached, mVpRecording || liveTap() != null, mEnrollSession, false, liveOwnMicActive())
-                || listenGateClosed())) {
+        while (!mAbort && ScreenOffPolicy.micShouldPause(mPausedCached, liveTap() != null, false, false, liveOwnMicActive())) {
             synchronized (mPauseLock) {
                 try {
                     mPauseLock.wait(5000);
@@ -4489,9 +3333,7 @@ public class WakeService extends Service {
             if (ok) break;
             SystemClock.sleep(500);
         }
-        try { if (mKws != null && mKwsStream != null) mKws.reset(mKwsStream); } catch (Throwable ignore) {}
-        if (mWakeRollingBuf != null) mWakeRollingBuf.clear();   // 暂停前的旧音频不能进预滚 / 声纹回溯
-        Log.i(TAG, "[PAUSE] 已恢复 → 录音" + (ok ? "已重新开始" : "恢复失败（10 次）") + "，KWS 流已 reset");
+        Log.i(TAG, "[PAUSE] 已恢复 → 录音" + (ok ? "已重新开始" : "恢复失败（10 次）"));
         mMicState.onStartResult(ok, "resume");   // ★ r2/sysux R1：恢复成功才重新持锁
         updateWakeLock("mic-resumed");
         return true;
@@ -4603,155 +3445,13 @@ public class WakeService extends Service {
         } catch (Throwable ignore) {}
     }
 
-    /**
-     * 把外置关键词表 {@link #ASSET_KWS_KEYWORDS} 落盘，覆盖 zip 内的 keywords.txt。
-     *
-     * <p>为什么外置：关键词表是最需要反复调的部件（本轮就从"中文为主"改成"英文为主"），
-     * 而它原本埋在 kws_model.zip 里 —— 每次调词表都要重打包 4MB 的模型，且版本戳与模型耦合。
-     * 提到独立 asset + 独立版本戳后，调词表只需改一个 txt。
-     *
-     * <p>★ 关键坑（2026-10-04 实测踩到）：sherpa-onnx 的 keywords 解析器
-     * **不跳过 `#` 注释行** —— 会把注释文本当关键词解析，遇非数字 token 直接抛
-     * {@code invalid stof argument}，**整个 KWS 初始化失败**。
-     * 所以这里落盘前**过滤掉空行与 `#` 开头的注释行**，
-     * 让词表文件本身可以带注释而不炸（说明文档另见 assets/kws_keywords.README.txt）。
-     *
-     * <p>失败不致命：落盘失败时保留 zip 内的原词表，KWS 照常能初始化（只是用旧词表）。
-     */
-    /** 模型 tokens.txt 的全部 token（每行第一列）；读不到返回 null（只做格式检查）。 */
-    private static java.util.Set<String> readTokens(File f) {
-        if (!f.isFile()) return null;
-        java.util.Set<String> s = new java.util.HashSet<String>();
-        try {
-            java.io.BufferedReader br = new java.io.BufferedReader(new java.io.InputStreamReader(new java.io.FileInputStream(f), "UTF-8"));
-            try {
-                String line;
-                while ((line = br.readLine()) != null) {
-                    String t = line.trim();
-                    if (t.length() == 0) continue;
-                    int sp = t.indexOf(' ');
-                    s.add(sp < 0 ? t : t.substring(0, sp));
-                }
-            } finally { br.close(); }
-        } catch (Exception e) {
-            return null;
-        }
-        return s;
-    }
-
-    private void applyExternalKeywords(File kwsDir, String userWords) {
-        File stamp = new File(kwsDir, ".kw_ver");
-        final String KWS_KEYWORDS_VER = WakeWords.stamp(WakeService.KWS_KEYWORDS_VER, userWords);
-        try {
-            String old = null;
-            if (stamp.exists()) {
-                byte[] b = new byte[(int) stamp.length()];
-                java.io.FileInputStream fis = new java.io.FileInputStream(stamp);
-                try { fis.read(b); } finally { fis.close(); }
-                old = new String(b, "UTF-8").trim();
-            }
-            if (KWS_KEYWORDS_VER.equals(old)) {
-                Log.i(TAG, "[KWS-KW] 关键词表已是 v" + old + "，跳过");
-                return;
-            }
-            // 读 asset 全文 → 逐行过滤注释/空行 → 只写有效关键词
-            // OneSay 开源版：词表来自用户填写的唤醒词（WakeWords），不再读内置 asset。
-            InputStream in = new java.io.ByteArrayInputStream(WakeWords.keywordsFile(userWords).getBytes("UTF-8"));
-            java.io.ByteArrayOutputStream raw = new java.io.ByteArrayOutputStream();
-            byte[] buf = new byte[8192];
-            int n;
-            try {
-                while ((n = in.read(buf)) > 0) raw.write(buf, 0, n);
-            } finally {
-                try { in.close(); } catch (Throwable ignored) { }
-            }
-            java.io.BufferedReader br = new java.io.BufferedReader(
-                    new java.io.InputStreamReader(
-                            new java.io.ByteArrayInputStream(raw.toByteArray()), "UTF-8"));
-            StringBuilder sb = new StringBuilder();
-            String line;
-            int kept = 0;
-            int dropped = 0;
-            while ((line = br.readLine()) != null) {
-                String t = line.trim();
-                if (t.length() == 0 || t.charAt(0) == '#') {
-                    dropped++;
-                    continue;                 // ★ 注释/空行必须剔除，否则 KWS 初始化会炸
-                }
-                sb.append(t).append('\n');
-                kept++;
-            }
-            br.close();
-            if (kept == 0) {
-                Log.w(TAG, "[KWS-KW] 过滤后无有效关键词行，放弃覆盖（沿用 zip 内原表）");
-                return;
-            }
-            File out = new File(kwsDir, "keywords.txt");
-            java.io.FileOutputStream fos = new java.io.FileOutputStream(out);
-            try {
-                fos.write(sb.toString().getBytes("UTF-8"));
-            } finally {
-                fos.close();
-            }
-            java.io.FileOutputStream fs = new java.io.FileOutputStream(stamp);
-            try { fs.write(KWS_KEYWORDS_VER.getBytes("UTF-8")); } finally { fs.close(); }
-            Log.i(TAG, "[KWS-KW] 关键词表已更新到 v" + KWS_KEYWORDS_VER
-                    + "（保留 " + kept + " 条 / 剔除注释空行 " + dropped + " 行）→ "
-                    + out.getAbsolutePath());
-        } catch (Throwable t) {
-            Log.w(TAG, "[KWS-KW] 外置关键词表落盘失败，沿用 zip 内原表: " + t);
-        }
-    }
-
-    private void unpackZip(String assetName, String outDirName) throws Exception {        File outDir = new File(getFilesDir(), outDirName);
-        outDir.mkdirs();
-        InputStream in = new BufferedInputStream(getAssets().open(assetName));
-        ZipInputStream z = new ZipInputStream(in);
-        byte[] buf = new byte[65536];
-        ZipEntry e;
-        while ((e = z.getNextEntry()) != null) {
-            File f = new File(outDir, e.getName());
-            if (e.isDirectory()) {
-                f.mkdirs();
-                continue;
-            }
-            File p = f.getParentFile();
-            if (p != null && !p.isDirectory() && !p.mkdirs() && !p.isDirectory()) {
-                throw new java.io.IOException("无法创建目录: " + p);
-            }
-            FileOutputStream fo = new FileOutputStream(f);
-            int n;
-            while ((n = z.read(buf)) > 0) fo.write(buf, 0, n);
-            fo.close();
-            z.closeEntry();
-        }
-        z.close();
-    }
-
-    private static void deleteTree(File f) {
-        if (f == null || !f.exists()) return;
-        if (f.isDirectory()) {
-            File[] children = f.listFiles();
-            if (children != null) {
-                for (File c : children) deleteTree(c);
-            }
-        }
-        f.delete();
-    }
-
     @Override
     public void onDestroy() {
         sMicReady = false;   // ★ round3 #3：麦克风随服务释放，之后的唤醒重新排队等下一次开录
         sColdWakes.reset();
         mAbort = true;
-        mVpRecording = false;   // 服务销毁时结束声纹录制态
         sRunning = false;
         sStatus = "已停止";
-
-        if (mTriggerObserver != null) {
-            try { mTriggerObserver.stopWatching(); } catch (Throwable ignore) {}
-            mTriggerObserver = null;
-        }
 
         if (mAudioRecord != null) {
             try {
@@ -4775,11 +3475,6 @@ public class WakeService extends Service {
             try { getSharedPreferences(AssistantPause.PREF, Context.MODE_PRIVATE).unregisterOnSharedPreferenceChangeListener(mPauseListener); } catch (Throwable ignore) {}
             mPauseListener = null;
         }
-        if (mListenPrefsListener != null) {
-            try { MicListenSettings.sp(this).unregisterOnSharedPreferenceChangeListener(mListenPrefsListener); } catch (Throwable ignore) {}
-            mListenPrefsListener = null;
-        }
-        try { mMainHandler.removeCallbacks(mListenRecheck); } catch (Throwable ignore) {}
         if (mScreenWakeLock != null) {
             try { if (mScreenWakeLock.isHeld()) mScreenWakeLock.release(); } catch (Throwable ignore) {}
             mScreenWakeLock = null;

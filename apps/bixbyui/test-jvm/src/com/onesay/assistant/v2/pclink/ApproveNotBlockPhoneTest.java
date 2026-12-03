@@ -235,7 +235,6 @@ public class ApproveNotBlockPhoneTest {
         int n = h.asked.size();
         h.answer = PcConfirm.DENY;
         assertTrue("记住了：同类不再问", PcRx.handle(h, "uninstall_app", m("package", "com.android.calendar")).ok);
-        assertTrue("系统命令里 pm 停用系统 App 同一类", PcRx.handle(h, "sys_exec", m("command", "pm disable-user com.android.chrome")).ok);
         assertEquals(n, h.asked.size());
         // 网址：IP 直接开；带账号的问
         assertTrue(PcRx.handle(h, "open_url", m("url", "http://192.168.31.1/")).ok);
@@ -249,8 +248,6 @@ public class ApproveNotBlockPhoneTest {
         h.ran.clear();
         int before = h.asked.size();
         assertEquals(LinkPolicy.R_SELF_GRANT_BLOCKED, reason(PcRx.handle(h, "uninstall_app", m("package", "com.onesay.me"))));
-        assertEquals(LinkPolicy.R_SELF_GRANT_BLOCKED, reason(PcRx.handle(h, "sys_exec", m("command", "pm disable-user com.onesay.me"))));
-        assertEquals(LinkPolicy.R_SCRIPT_GENERATED, reason(PcRx.handle(h, "sys_exec", m("command", "pm grant com.onesay.me android.permission.READ_SMS"))));
         assertEquals(LinkPolicy.R_SCRIPT_GENERATED, reason(PcRx.handle(h, "setting_set", m("name", "accessibility", "value", "on"))));
         assertEquals(LinkPolicy.R_VOICE_APPROVAL_BLOCKED, LinkPolicy.decide(LinkPolicy.Target.PHONE, LinkPolicy.Mode.DEFAULT, LinkPolicy.phoneCat("confirm"), null).reason);
         assertEquals(LinkPolicy.R_PAY_USER_TAP, LinkPolicy.decide(LinkPolicy.Target.PHONE, LinkPolicy.Mode.DEFAULT, LinkPolicy.phoneCat("pay_confirm"), null).reason);
@@ -297,8 +294,8 @@ public class ApproveNotBlockPhoneTest {
         };
         PcProtocol.ReplayGuard g = new PcProtocol.ReplayGuard();
         long now = System.currentTimeMillis();
-        Map<String, Object> b = m("kind", "confirm_offer", "cid", Long.valueOf(42), "token", "tok-0123456789abcdefgh", "cmd", "sys_exec", "detail", "phone-x 请求：执行命令：dir",
-                "always", Boolean.FALSE, "remember_kind", "pc.shell_exec", "timeout_ms", Long.valueOf(59000));
+        Map<String, Object> b = m("kind", "confirm_offer", "cid", Long.valueOf(42), "token", "tok-0123456789abcdefgh", "cmd", "open_url", "detail", "phone-x 请求：打开网址：https://example.com",
+                "always", Boolean.FALSE, "remember_kind", "pc.url", "timeout_ms", Long.valueOf(59000)); // [mika-route E] 原 sys_exec / pc.shell_exec：帧里只是电脑端要确认的 payload，换个仍在的指令名
         // 签名不对：不开卡
         String bad = fr(new byte[32], "m1", "pc-x", "phone-x", b, now);
         assertNull(PcRx.onFrame(p, g, null, bad, now, o));
@@ -312,7 +309,7 @@ public class ApproveNotBlockPhoneTest {
         assertEquals(1, ui.opened.size());
         PcConfirm.Card c = ui.opened.get(0);
         assertEquals(42L, c.pcId);
-        assertEquals("pc.shell_exec", c.rememberKind);
+        assertEquals("pc.url", c.rememberKind);
         // 电脑重发同一张（同一个编号）：不再开
         assertNull(PcRx.onFrame(p, g, null, fr(key, id, "pc-x", "phone-x", b, now), now, o));
         PcConfirm.shown(c.id, true);

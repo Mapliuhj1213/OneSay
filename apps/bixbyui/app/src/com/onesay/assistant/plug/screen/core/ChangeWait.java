@@ -27,10 +27,26 @@ public final class ChangeWait {
         boolean changed();
     }
 
+    /** 备用通道：树一直没变时，调用方可以换一条通道再试一次（比如同一坐标手势再点一次）。返回 true = 试过了。 */
+    public interface Fallback {
+        boolean run();
+    }
+
     /** @return true = 变了（含到上限时树已不同）；false = 到上限树仍没变。capMs ≤ 0 用默认 2.5 s。 */
     public static boolean awaitStableChange(Clock clock, Quiet quiet, TreeChanged tree, long capMs) {
+        return awaitStableChange(clock, quiet, tree, capMs, null, 0);
+    }
+
+    /**
+     * 带备用探针的版本：到 fallbackAtMs（≤ 0 用默认 550 ms）时树还没变，就跑一次 fallback（只跑一次），然后继续等到上限。
+     * fallback == null 时和原来一样。★ exec-chain P9/B4：调用方传 fallback 前必须自己拦好（比如对外动作不补点），这里只保证最多跑一次。
+     */
+    public static boolean awaitStableChange(Clock clock, Quiet quiet, TreeChanged tree, long capMs, Fallback fallback, long fallbackAtMs) {
         long cap = capMs > 0 ? capMs : CAP_MS;
         long deadline = clock.elapsed() + cap;
+        long start = clock.elapsed();
+        long at = fallbackAtMs > 0 ? fallbackAtMs : 550L;
+        boolean tried = false;
         long wait = POLL_MS;
         while (true) {
             clock.sleep(Math.min(wait, Math.max(0, deadline - clock.elapsed())));
@@ -38,6 +54,20 @@ public final class ChangeWait {
             boolean isQuiet = q >= QUIET_MS;
             if (isQuiet && tree.changed()) return true;
             if (clock.elapsed() >= deadline) return tree.changed();
+            if (!tried && fallback != null && clock.elapsed() - start >= at) {
+                tried = true;
+                boolean changedNow = false;
+                try {
+                    changedNow = tree.changed();
+                } catch (Throwable ignored) {
+                }
+                if (!changedNow) {
+                    try {
+                        fallback.run();
+                    } catch (Throwable ignored) {
+                    }
+                }
+            }
             wait = isQuiet ? POLL_MS : Math.max(MIN_SLEEP_MS, Math.min(POLL_MS, QUIET_MS - q));
         }
     }

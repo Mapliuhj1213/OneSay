@@ -125,10 +125,8 @@ com/onesay/assistant/v2/s1/FullscreenPolicy.java
 com/onesay/assistant/v2/router/ReuseSlot.java
 com/onesay/assistant/v2/executor/ShellExecutor.java
 # ---- 2026-10-23 lane-a（定时任务与主动回调）：插在中间，减少和其他线程在文件尾部的合并冲突 ----
-com/onesay/assistant/v2/executor/ExecRequestFile.java
 com/onesay/assistant/v2/brief/BriefIsland.java
 com/onesay/assistant/v2/brief/BriefControl.java
-com/onesay/assistant/v2/brief/BriefRemote.java
 com/onesay/assistant/v2/brief/BriefDetail.java
 com/onesay/assistant/v2/jobs/JobMachine.java
 com/onesay/assistant/v2/jobs/Perm.java
@@ -170,7 +168,6 @@ com/onesay/assistant/v2/executor/CommsRisk.java
 com/onesay/assistant/v2/quicknote/QuickNoteIntent.java
 com/onesay/assistant/v2/quicknote/QuickNoteClassifier.java
 com/onesay/assistant/v2/quicknote/QuickNoteBook.java
-com/onesay/assistant/v2/wake/KeyTrigger.java
 com/onesay/assistant/v2/kernel/plugins/QuickNotePlugin.java
 # [quicknote] R10 对标小布：独立库 / 检索 / 动作 / 回忆（纯 Java 部分）
 com/onesay/assistant/v2/quicknote/QuickNoteEntry.java
@@ -350,7 +347,6 @@ com/onesay/assistant/v2/security/OutboundJudge.java
 com/onesay/assistant/v2/executor/ConfirmFacts.java
 
 # ---- 2026-10-25 r2/sec-integrate（exec 守护 v4 App 侧配套）----
-com/onesay/assistant/v2/executor/ExecProtocol.java
 com/onesay/assistant/v2/executor/ShellScript.java
 com/onesay/assistant/v2/executor/backend/ShellPrograms.java
 
@@ -363,8 +359,6 @@ com/onesay/assistant/v2/wake/AssistAudioFocus.java
 com/onesay/assistant/v2/wake/ConversationTurnPolicy.java
 com/onesay/assistant/v2/wake/BargeInDetector.java
 com/onesay/assistant/v2/ui/PanelSystemKeyPolicy.java
-com/onesay/assistant/v2/assist/AssistNodeFlattener.java
-com/onesay/assistant/v2/assist/AssistEntryPolicy.java
 # ★ r2/cloud-tts
 com/onesay/assistant/v2/tts/DashScopeTtsSession.java
 com/onesay/assistant/v2/tts/CloudUtterance.java
@@ -442,10 +436,10 @@ com/onesay/assistant/plug/intent/core/IntentGate.java
 com/onesay/assistant/plug/outbox/core/Outbox.java
 com/onesay/assistant/plug/outcome/core/OutcomeJudge.java
 com/onesay/assistant/plug/outcome/core/StopSummary.java
-com/onesay/assistant/plug/rootcmd/core/CommandPolicy.java
 com/onesay/assistant/plug/screen/core/Accuracy.java
 com/onesay/assistant/plug/screen/core/ActionEffect.java
 com/onesay/assistant/plug/screen/core/ChangeWait.java
+com/onesay/assistant/plug/screen/core/ClickFallback.java
 com/onesay/assistant/plug/screen/core/ElementLocator.java
 com/onesay/assistant/plug/screen/core/InterfaceUpdate.java
 com/onesay/assistant/plug/screen/core/RefStabilizer.java
@@ -463,7 +457,6 @@ com/onesay/assistant/v2/mikaplug/HostModel.java
 com/onesay/assistant/v2/mikaplug/LoopPlugs.java
 com/onesay/assistant/v2/mikaplug/MikaOutbox.java
 com/onesay/assistant/v2/mikaplug/MikaPlugs.java
-com/onesay/assistant/v2/mikaplug/RootCmd.java
 com/onesay/assistant/v2/phone/MikaExec.java
 com/onesay/assistant/v2/executor/ShellRunner.java
 com/onesay/assistant/v2/router/UnifiedRouter.java
@@ -534,7 +527,6 @@ com/onesay/assistant/v2/executor/backend/RecentsClear.java
 com/onesay/assistant/v2/executor/backend/SysActionBackend.java
 com/onesay/assistant/v2/asr/AnswerEchoGuard.java
 com/onesay/assistant/v2/diag/DiagSearchPolicy.java
-com/onesay/assistant/v2/wake/MicReentry.java
 com/onesay/assistant/v2/router/ctx/TokenEstimator.java
 com/onesay/assistant/v2/router/ctx/ModelWindows.java
 com/onesay/assistant/v2/router/ContextBudget.java
@@ -549,7 +541,6 @@ com/onesay/assistant/v2/router/longctx/ArchiveClear.java
 com/onesay/assistant/v2/router/FollowupEdit.java
 com/onesay/assistant/v2/net/LlmModels.java
 com/onesay/assistant/v2/net/ThinkingMode.java
-com/onesay/assistant/v2/wake/WakeCue.java
 com/onesay/assistant/v2/askonce/AskOnce.java
 com/onesay/assistant/v2/askonce/AskOnceHooks.java
 com/onesay/assistant/v2/kernel/plugins/AskOncePlugin.java
@@ -621,7 +612,6 @@ com/onesay/assistant/v2/platform/FeatureSpec.java
 com/onesay/assistant/v2/platform/FeatureAvailability.java
 com/onesay/assistant/v2/platform/FeatureRegistry.java
 com/onesay/assistant/v2/platform/WakeEntry.java
-com/onesay/assistant/v2/platform/RootOps.java
 com/onesay/assistant/v2/platform/DeviceCapabilityProbe.java
 com/onesay/assistant/v2/vision/screenref/ScreenRefSettings.java
 com/onesay/assistant/v2/errand/ErrandSettings.java
@@ -647,7 +637,6 @@ com/onesay/assistant/v2/net/UserEndpoint.java
 com/onesay/assistant/v2/entry/keywake/KeyWake.java
 com/onesay/assistant/v2/entry/keywake/PowerDoubleDetector.java
 com/onesay/assistant/v2/entry/keywake/LongPressDetector.java
-com/onesay/assistant/v2/entry/keywake/DoubleTap.java
 com/onesay/assistant/v2/errand/DefaultBrowser.java
 com/onesay/assistant/v2/diag/SettingsNav.java
 com/onesay/assistant/v2/city/WeatherAppCity.java
@@ -724,20 +713,6 @@ com/onesay/assistant/v2/platform/ExecTierRouter.java
 com/onesay/assistant/v2/platform/ShizukuCompat.java
 com/onesay/assistant/v2/platform/ShizukuActions.java
 com/onesay/assistant/v2/ui/console/ConsoleStatus.java
-# 2026-11-08 compat-vyrse：VYRSE 兼容插件 core（纯 Java + org.json）+ 适配层（只编译，确保接线能过 javac）
-com/onesay/assistant/plug/vyrse/core/VyrseProtocol.java
-com/onesay/assistant/plug/vyrse/core/VyrseHttp.java
-com/onesay/assistant/plug/vyrse/core/VyrsePairing.java
-com/onesay/assistant/plug/vyrse/core/PhoneAbilities.java
-com/onesay/assistant/plug/vyrse/core/AppGuard.java
-com/onesay/assistant/plug/vyrse/core/RingController.java
-com/onesay/assistant/plug/vyrse/core/VyrseDispatcher.java
-com/onesay/assistant/plug/vyrse/core/VyrseLink.java
-com/onesay/assistant/v2/vyrse/VyrseSettings.java
-com/onesay/assistant/v2/vyrse/VyrseAbilities.java
-com/onesay/assistant/v2/vyrse/VyrseLinkService.java
-com/onesay/assistant/v2/vyrse/VyrseUi.java
-com/onesay/assistant/v2/kernel/plugins/VyrsePlugin.java
 # [companion] 伴侣连接（纯 Java 部分）
 com/onesay/assistant/v2/companion/CompanionContract.java
 com/onesay/assistant/v2/companion/CompanionHandshake.java
@@ -750,7 +725,6 @@ com/onesay/assistant/v2/whitelist/PrivacyScan.java
 com/onesay/assistant/v2/whitelist/ActionPolicy.java
 com/onesay/assistant/v2/whitelist/WhitelistState.java
 com/onesay/assistant/v2/whitelist/PhoneWhitelistGate.java
-com/onesay/assistant/v2/wake/MicListenPolicy.java
 # ★ a11y-1118
 com/onesay/assistant/v2/a11y/A11yState.java
 com/onesay/assistant/v2/a11y/A11yEntry.java
@@ -784,8 +758,6 @@ com/onesay/assistant/v2/util/UserErrText.java
 com/onesay/assistant/v2/phone/SettingsAlias.java
 com/onesay/assistant/v2/events/EventPickHint.java
 # ★ feat/assist-role：系统默认助理（唤起防重 / 跳转顺序 / 是否默认）
-com/onesay/assistant/v2/assist/AssistTriggerGate.java
-com/onesay/assistant/v2/assist/AssistRole.java
 # ★ feat/console-ui：对话控制台（状态标签 / 今天块 / 首页模型 / 配色 / 全屏聆听策略 / 卡片状态字）
 com/onesay/assistant/v2/ui/console/ConsolePalette.java
 com/onesay/assistant/v2/ui/console/ConsoleChips.java

@@ -23,9 +23,11 @@ public class SecIpcScreenRefPermTest {
     }
 
     @Test public void captureUsesFixCmd() throws Exception {
+        // [mika-route D] root 回退已删：captureNow 不再发 dumpsys/uiautomator，也不再调 fixCmd；fixCmd 纯函数本身仍守 600（见上）
         String root = System.getProperty("bixby.root", ".");
         String s = new String(Files.readAllBytes(new File(root, "app/src/com/onesay/assistant/v2/vision/screenref/ScreenContextCapture.java").toPath()), StandardCharsets.UTF_8);
-        assertTrue(s.contains("String fix = fixCmd(p, dir.getAbsolutePath());"));
+        assertFalse(s.contains("String fix = fixCmd(p, dir.getAbsolutePath());"));
+        assertFalse(s.contains("ShellExecutor"));
         assertFalse(s.contains("\"chmod 666"));
     }
 }

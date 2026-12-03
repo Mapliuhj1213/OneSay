@@ -420,20 +420,16 @@ public final class ChimeEchoGate {
     /** 短提示音（{@link Earcon#wakeChime()} 同参数、按 16 kHz 重新合成）的掩码 —— 纯 Java 现算，改 Earcon 参数会自动跟上。 */
     public static boolean[] shortChimeMask() {
         synchronized (ChimeEchoGate.class) {
-            int v = WakeCue.version();
-            if (sShortMask == null || sShortMaskVer != v) {   // 算一次缓存（每次按键开窗都要构造回声门，别在唤醒路径上反复做 FFT）
-                // ★ int/1102：按实际播放的提示音现算（厂商原声 / 方案 A / 旧版；换来源 → version 变 → 重算）
-                short[] w = WakeCue.at(SAMPLE_RATE);
-                if (w == null || w.length < N) w = Earcon.chimeA(SAMPLE_RATE);
+            if (sShortMask == null) {   // 算一次缓存（每次按键开窗都要构造回声门，别在唤醒路径上反复做 FFT）
+                // Mika 路线：提示音固定为方案 A（WakeCue 已下线）
+                short[] w = Earcon.chimeA(SAMPLE_RATE);
                 sShortMask = maskFromChime(w, 0.97, 2);
-                sShortMaskVer = v;
             }
             return sShortMask.clone();
         }
     }
 
     private static boolean[] sShortMask;
-    private static int sShortMaskVer = -1;
 
     /**
      * 由已知提示音波形（16 kHz）算掩码：长时功率谱里覆盖 {@code cover} 比例能量的最少频点集合，再左右各扩 {@code dilate} 个 bin

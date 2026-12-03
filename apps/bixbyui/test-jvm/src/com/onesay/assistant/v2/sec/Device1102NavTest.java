@@ -11,17 +11,20 @@ import com.onesay.assistant.v2.executor.backend.ShellPrograms;
 import org.junit.Assume;
 import org.junit.Test;
 
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 
 /**
- * ★ device-1102 问题 1 / 5：导航被守护拦 + 导航前置自动开定位。
+ * ★ device-1102 问题 1 / 5：导航被拒 + 导航前置自动开定位。
  * <ul>
- *   <li>根因复现：s2.nav.app 旧模板（if … | grep -q Error; then …; fi; true）在守护 v4 判定模式下 DENY METACHAR；</li>
+ *   <li>根因复现：s2.nav.app 旧模板（if … | grep -q Error; then …; fi; true）含 shell 元字符，被执行层拒绝；</li>
  *   <li>新程序：定位关 → 自动开（location_mode=3，写不进退 providers 模板）→ geo -p 包名 → geo → 高德网页，逐级回退；</li>
- *   <li>新程序发出的每一条命令在守护 v4（含本分支 am -p 放宽）判定模式下都 ALLOW；broadcast -p / 非法包名仍 DENY；</li>
+ *   <li>新程序发出的每一条命令在 Shizuku 白名单判定下都 ALLOW；broadcast -p / 非法包名仍 DENY；</li>
  *   <li>拒绝话术：说清哪类动作、为什么、怎么开。</li>
  * </ul>
+ * [mika-route D] Fake 从已删的 SecIntExecProtocolTest 内联到这里；守护 v4 实证测试已删（守护不存在）。
  */
 public class Device1102NavTest {
 
@@ -35,12 +38,34 @@ public class Device1102NavTest {
         return m;
     }
 
+    /** [mika-route D] 从已删 SecIntExecProtocolTest 内联的假执行器：按命令给预设回答，记下发过的命令。 */
+    static final class Fake implements com.onesay.assistant.v2.executor.ShellRunner {
+        final List<String> cmds = new ArrayList<String>();
+        final java.util.Map<String, ShellExecutor.ShellResponse> ans = new java.util.HashMap<String, ShellExecutor.ShellResponse>();
+
+        Fake on(String c, int rc, String out) {
+            ans.put(c, new ShellExecutor.ShellResponse(rc, out, false, false));
+            return this;
+        }
+
+        Fake deny(String c) {
+            ans.put(c, ShellExecutor.ShellResponse.denied("PROG_NOT_WHITELISTED(x)"));
+            return this;
+        }
+
+        @Override public ShellExecutor.ShellResponse execute(String c) {
+            cmds.add(c);
+            ShellExecutor.ShellResponse r = ans.get(c);
+            return r != null ? r : new ShellExecutor.ShellResponse(0, "", false, false);
+        }
+    }
+
     static String geoPkg() { return ShellCommand.fill(ShellPrograms.NAV_GEO_PKG, slots()); }
     static String geo() { return ShellCommand.fill(ShellPrograms.NAV_GEO, slots()); }
     static String web() { return ShellCommand.fill(ShellPrograms.NAV_WEB, slots()); }
 
     @Test public void locationOffIsTurnedOnThenNavigatesWithPackage() {
-        SecIntExecProtocolTest.Fake f = new SecIntExecProtocolTest.Fake()
+        Fake f = new Fake()
                 .on(ShellPrograms.LOC_MODE_GET, 0, "0\n")
                 .on(geoPkg(), 0, "Starting: Intent { act=android.intent.action.VIEW }");
         ShellExecutor.ShellResponse r = ShellPrograms.forSign("s2.nav.app").run(f, slots());
@@ -51,14 +76,14 @@ public class Device1102NavTest {
     }
 
     @Test public void locationAlreadyOnIsLeftAlone() {
-        SecIntExecProtocolTest.Fake f = new SecIntExecProtocolTest.Fake().on(ShellPrograms.LOC_MODE_GET, 0, "3");
+        Fake f = new Fake().on(ShellPrograms.LOC_MODE_GET, 0, "3");
         ShellPrograms.forSign("s2.nav.app").run(f, slots());
         assertFalse(f.cmds.contains(ShellPrograms.LOC_MODE_ON));
         assertEquals(geoPkg(), f.cmds.get(1));
     }
 
     @Test public void locationModeWriteRefusedFallsBackToProvidersTemplateAndStillNavigates() {
-        SecIntExecProtocolTest.Fake f = new SecIntExecProtocolTest.Fake()
+        Fake f = new Fake()
                 .on(ShellPrograms.LOC_MODE_GET, 0, "0").deny(ShellPrograms.LOC_MODE_ON).deny(ShellPrograms.LOC_PROVIDERS_ON);
         ShellExecutor.ShellResponse r = ShellPrograms.forSign("screen.nav.to").run(f, slots());
         assertTrue(f.cmds.contains(ShellPrograms.LOC_PROVIDERS_ON));
@@ -68,7 +93,7 @@ public class Device1102NavTest {
     }
 
     @Test public void oldDaemonRefusingDashPFallsBackToPlainGeo() {
-        SecIntExecProtocolTest.Fake f = new SecIntExecProtocolTest.Fake().deny(geoPkg());
+        Fake f = new Fake().deny(geoPkg());
         ShellExecutor.ShellResponse r = ShellPrograms.forSign("s2.nav.app").run(f, slots());
         assertEquals(geo(), f.cmds.get(2));
         assertFalse(r.isDenied);
@@ -76,47 +101,22 @@ public class Device1102NavTest {
     }
 
     @Test public void everyStepDeniedSurfacesDenyAndDownStops() {
-        SecIntExecProtocolTest.Fake f = new SecIntExecProtocolTest.Fake().deny(geoPkg()).deny(geo()).deny(web());
+        Fake f = new Fake().deny(geoPkg()).deny(geo()).deny(web());
         ShellExecutor.ShellResponse r = ShellPrograms.forSign("s2.nav.app").run(f, slots());
         assertTrue("全被拒 → 按拒绝上抛（ShellBackend 给说明）", r.isDenied);
-        SecIntExecProtocolTest.Fake d = new SecIntExecProtocolTest.Fake();
+        Fake d = new Fake();
         d.ans.put(ShellPrograms.LOC_MODE_GET, new ShellExecutor.ShellResponse(-1, "", false, true));
         assertTrue(ShellPrograms.forSign("s2.nav.app").run(d, slots()).isDown);
-        assertEquals("守护离线不再往下试", 1, d.cmds.size());
+        assertEquals("后端离线不再往下试", 1, d.cmds.size());
     }
 
     @Test public void invalidPackageSkipsDashPStep() {
         Map<String, String> s = slots();
         s.put("pkg", "x; rm -rf /");
-        SecIntExecProtocolTest.Fake f = new SecIntExecProtocolTest.Fake();
+        Fake f = new Fake();
         ShellPrograms.forSign("s2.nav.app").run(f, s);
         for (String c : f.cmds) assertFalse(c, c.contains(" -p "));
     }
 
-    // ---- 守护 v4 判定模式（实证）----
-
-    @Test public void daemonCheck_oldTemplateDeniedNewCommandsAllowed() throws Exception {
-        Assume.assumeTrue(SecIntExecWhitelistCiTest.haveSh());
-        String old = SecIntExecWhitelistCiTest.check(ShellCommand.fill(OLD_NAV_APP, slots()));
-        assertTrue("根因：旧 s2.nav.app 复合脚本被守护拒: " + old, old.startsWith("DENY") && old.contains("METACHAR"));
-        for (String c : new String[]{ShellPrograms.LOC_MODE_GET, ShellPrograms.LOC_MODE_ON, ShellPrograms.LOC_PROVIDERS_ON,
-                geoPkg(), geo(), web()}) {
-            String v = SecIntExecWhitelistCiTest.check(c);
-            assertTrue(c + " → " + v, v.startsWith("ALLOW"));
-        }
-        assertTrue(SecIntExecWhitelistCiTest.check("am broadcast -a x.y -p com.autonavi.minimap").startsWith("DENY"));
-        assertTrue(SecIntExecWhitelistCiTest.check("am start -a android.intent.action.VIEW -d 'geo:0,0?q=a' -p '$(id)'").startsWith("DENY"));
-    }
-
-    // ---- 拒绝话术 ----
-
-    @Test public void denyMessageSaysWhatWhyHow() {
-        Capability nav = new Capability.Builder("s2.nav.app", "导航").build();
-        String m = ShellBackend.userDenyMessage(nav, "METACHAR(;)");
-        assertTrue(m, m.startsWith("打开地图导航被手机上的系统特权守护拦下了"));
-        assertTrue(m, m.contains("旧写法") && m.contains("更新"));
-        String w = ShellBackend.userDenyMessage(nav, "PROG_NOT_WHITELISTED(foo)");
-        assertTrue(w, w.contains("白名单") && !w.contains("PROG_NOT_WHITELISTED"));   // ★ 1123d：内部码不给用户看
-        assertTrue(ShellBackend.userDenyMessage(null, "SIG_MISMATCH").contains("身份"));
-    }
+    // [mika-route D] 守护 v4 判定模式实证测试已删：守护不存在，白名单判定由 ShizukuWhitelistTest 覆盖
 }

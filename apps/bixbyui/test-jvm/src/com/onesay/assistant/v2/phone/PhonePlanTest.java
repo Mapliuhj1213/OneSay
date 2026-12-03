@@ -54,7 +54,21 @@ public class PhonePlanTest {
         PhonePlan u = PhonePlan.parse("{\"steps\":[{\"do\":\"rm -rf\"}]}");
         assertEquals(PhonePlan.Kind.INVALID, u.kind);
         assertTrue(u.error.contains("不认识的动作"));
+        assertTrue("报错要列出合法动作", u.error.contains("settings"));
+        assertTrue("报错要说明 wait_stable 不是动作", u.error.contains("wait_stable"));
         assertEquals(PhonePlan.Kind.INVALID, PhonePlan.parse("{\"steps\":[{\"do\":}]}").kind);
+    }
+
+    /** ★ exec-chain P5：settings 步骤（直跳设置页）解析出页名；wait_stable 当动作发来要报无效。 */
+    @Test public void settingsStepParsesPage() {
+        PhonePlan p = PhonePlan.parse("{\"steps\":[{\"do\":\"settings\",\"page\":\"wifi\",\"expect\":\"WLAN\"}]}");
+        assertEquals(PhonePlan.Kind.STEPS, p.kind);
+        assertEquals("settings", p.steps.get(0).op);
+        assertEquals("wifi", p.steps.get(0).page);
+        assertEquals("WLAN", p.steps.get(0).expect);
+        PhonePlan w = PhonePlan.parse("{\"steps\":[{\"do\":\"wait_stable\"}]}");
+        assertEquals(PhonePlan.Kind.INVALID, w.kind);
+        assertTrue(w.error.contains("不认识的动作"));
     }
 
     @Test public void capsAtMaxSteps() {

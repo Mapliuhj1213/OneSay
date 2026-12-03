@@ -615,19 +615,9 @@ public class ScreenVisionEngine {
         return "screencap -p " + com.onesay.assistant.v2.util.PrivateScratch.quote(path);
     }
 
-    /** 兜底：root 没有原地写（App 读不了）时的属主修正（复合脚本，v4 下需 allow_raw，见 PrivateScratch.needsFixup）。 */
-    static String fixupFallbackCmd(String path) {
-        String parent = new File(path).getParent();
-        return com.onesay.assistant.v2.util.PrivateScratch.fixupCmd(path, parent == null ? path : parent);
-    }
-
+    // [mika-route D] fixupFallbackCmd（root 属主修正）已删：只剩 Shizuku screencap，不再需要原地写修正
     /** ★ a11y-1118：最近一次截屏失败的真实原因（白名单 / Shizuku / 文件状态），给提示用。 */
     private volatile String mLastCapErr;
-
-    /** 执行一次截屏；返回"文件看起来有效"（存在且 >1KB）。 */
-    private boolean captureScreen(String path) {
-        return captureScreen(path, true, false);
-    }
 
     /**
      * @param shell     要不要试特权 screencap（false = 只试 App 自己落盘的方式）
@@ -637,24 +627,15 @@ public class ScreenVisionEngine {
         try {
             // ★ r2/fast-screen：先走常驻读屏助手（JPEG q90）；不可用才走 root screencap -p
             if (com.onesay.assistant.v2.fastscreen.FsCapture.jpegTo(mContext, new File(path), 90, 0) && new File(path).length() > 1024) return true;
-            // ★ a11y-1118：无障碍截图（API 30+，服务声明了截图能力时）
-            com.onesay.assistant.v2.a11y.A11yBackend b2 = com.onesay.assistant.v2.a11y.A11yBackend.instance();
-            if (b2 != null && b2.screenshotTo(new File(path), 3000)) return true;
-            if (!shell) {
-                mLastCapErr = "读屏助手和无障碍截图都不可用";
+            // [mika-route F] 无障碍截图（A11yBackend.screenshotTo）已删：只剩读屏助手与 Shizuku screencap。
+            if (!shell || !shizuku) {
+                // [mika-route D] root screencap 一档已删：特权截屏只剩 Shizuku（白名单 screencap -p 写外部缓存）
+                mLastCapErr = "读屏助手不可用";
                 return false;
             }
             File f = new File(path);
-            if (shizuku) {
-                if (f.exists()) f.delete();
-            } else {
-                com.onesay.assistant.v2.util.PrivateScratch.prepare(new File(path));
-            }
+            if (f.exists()) f.delete();
             ShellExecutor.ShellResponse r = mShellExecutor.execute(captureCmd(path));
-            if (!shizuku && com.onesay.assistant.v2.util.PrivateScratch.needsFixup(f)) {
-                Log.w(TAG, "[VISION] 截图不是 App 可读的文件（root 没有原地写），退回属主修正");
-                mShellExecutor.execute(fixupFallbackCmd(path));
-            }
             boolean ok = f.exists() && f.length() > 1024;
             if (!ok) {
                 mLastCapErr = r == null ? "截屏命令没有返回" : CapturePlan.describe(r.isDenied, r.denyReason, r.isDown, r.isTimeout, r.rc, r.output,
@@ -679,8 +660,8 @@ public class ScreenVisionEngine {
 
     /**
      * 按顺序试截屏方式，第一个落出有效文件（存在且 &gt;1KB）的胜出；返回它的 name，都不行返回 null（失败的残留文件删掉）。
-     * 识屏附图的顺序：root screencap → 常驻读屏助手（UiAutomation 截图）。本机没有 MediaProjection / 无障碍截图能力（Android 8，无授权页），
-     * 两条都不行由调用方给明确提示。
+     * 识屏附图的顺序：常驻读屏助手（UiAutomation 截图）→ 无障碍截图。[mika-route D] root screencap 一档已删。
+     * 本机没有 MediaProjection / 无障碍截图能力（Android 8，无授权页），两条都不行由调用方给明确提示。
      */
     public static String captureOrdered(String path, Capturer... cs) {
         if (path == null || cs == null) return null;
@@ -725,25 +706,11 @@ public class ScreenVisionEngine {
         final ShellExecutor sh = mShellExecutor;
         long t0 = SystemClock.elapsedRealtime();
         String via = captureOrdered(path, new Capturer() {
-            @Override public String name() { return "root"; }
-            @Override public boolean capture(String p) {
-                com.onesay.assistant.v2.util.PrivateScratch.prepare(new File(p));
-                sh.execute(captureCmd(p));
-                if (com.onesay.assistant.v2.util.PrivateScratch.needsFixup(new File(p))) sh.execute(fixupFallbackCmd(p));
-                return true;
-            }
-        }, new Capturer() {
             @Override public String name() { return "fast"; }
             @Override public boolean capture(String p) {
                 return com.onesay.assistant.v2.fastscreen.FsCapture.jpegTo(mContext, new File(p), 90, 0);
             }
-        }, new Capturer() {   // ★ a11y-1118：无障碍截图（API 30+，服务声明了截图能力时）
-            @Override public String name() { return "a11y"; }
-            @Override public boolean capture(String p) {
-                com.onesay.assistant.v2.a11y.A11yBackend b = com.onesay.assistant.v2.a11y.A11yBackend.instance();
-                return b != null && b.screenshotTo(new File(p), 3000);
-            }
-        });
+        }); // [mika-route F] 无障碍截图 Capturer 已删（A11yBackend.screenshotTo 不存在了）：只剩 fast 一档
         Log.i(TAG, "[VISION] 识屏附图截屏 via=" + via + " 耗时=" + (SystemClock.elapsedRealtime() - t0) + "ms");
         if (via == null) return new AttachShot(null, null, null, com.onesay.assistant.v2.ui.chat.ChatWindowPolicy.SCREEN_CAPTURE_FAILED);
         Bitmap thumb = null;

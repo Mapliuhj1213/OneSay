@@ -12,7 +12,8 @@ import java.util.Map;
  * 开源版默认保守：总开关「接受电脑指令」默认关（不常连）；打开后，危险项（打开网址 / 打开 App / 写剪贴板）仍默认关，要用户逐项打开。
  *
  * <p>[link-v2 第二轮] 分档时加的 8 个指令（手电筒、改设置、工作区文件、卸载、脚本、系统命令）按分档之前的语义加回来：
- * 没有执行级别，每项一个开关、挂在「接受电脑指令」总开关下；开源版这 8 项都默认关。[approve-not-block] 规则（{@link PcRx} 里查）：
+ * 没有执行级别，每项一个开关、挂在「接受电脑指令」总开关下；开源版这 8 项都默认关。[mika-route E] 其中跑脚本、系统命令两项已删，
+ * 只剩 6 项。[approve-not-block] 规则（{@link PcRx} 里查）：
  * 给 App 授权只生成脚本、远程卸载 / 停用 OneSay 自己不行（硬规则）；支付 / 银行 / 钱包类 App、系统 App、带账号或疑似仿冒的网址
  * 在手机上弹确认卡（原来直接拒）；网址里的 IP / 内网地址、像命令或超过 10 KB 的剪贴板不再拒。
  */
@@ -24,10 +25,10 @@ public final class PcRxPolicy {
     /** 控制台显示顺序（原来的 8 项）。 */
     public static final String[] CMDS = {FIND, SCREEN_ON, VOLUME, NOTIFY, STATUS, CLIPBOARD, OPEN_URL, OPEN_APP};
 
-    /** 加回来的 8 项（每项一个开关，和上面一样挂在总开关下）。 */
+    /** 加回来的 6 项（每项一个开关，和上面一样挂在总开关下）。[mika-route E] script_run / sys_exec 已删（走特权通道，Mika 路线没有）。 */
     public static final String FLASHLIGHT = "flashlight", SETTING = "setting_set", FILE_WRITE = "file_write", FILE_LIST = "file_list",
-            UNINSTALL = "uninstall_app", SCRIPT_LIST = "script_list", SCRIPT_RUN = "script_run", SYS_EXEC = "sys_exec";
-    public static final String[] EXTRA = {FLASHLIGHT, SETTING, FILE_WRITE, FILE_LIST, UNINSTALL, SCRIPT_LIST, SCRIPT_RUN, SYS_EXEC};
+            UNINSTALL = "uninstall_app", SCRIPT_LIST = "script_list";
+    public static final String[] EXTRA = {FLASHLIGHT, SETTING, FILE_WRITE, FILE_LIST, UNINSTALL, SCRIPT_LIST};
 
     /**
      * [phone-tools-1118] 按目标操作手机：电脑上的对话把一句目标（如「打开设置看看系统版本」）交给手机上的 OneSay，
@@ -47,11 +48,15 @@ public final class PcRxPolicy {
      * 只读，单独一个开关；[rel-1123 合并] 用户定默认关（{@link #defaultOn}），要用户自己在手机上打开；总开关「接受电脑指令」照旧默认关。
      */
     public static final String APP_LIST = "app_list";
+
+    /** [mika-route E] 白名单同步：独立开关，默认关（电脑可改手机白名单并取走整份，见 PcRx.whitelistSync）。 */
+    public static final String WHITELIST_SYNC = "whitelist_sync";
+    public static final String[] SYNC = {WHITELIST_SYNC};
     public static final String[] INFO = {APP_LIST};
     public static final int APP_LIST_MAX = 300;
 
-    /** 控制台里全部的逐项开关（原来的 8 项 + 看已装 App + 加回来的 8 项 + 按目标操作）。 */
-    public static final String[] ALL = concat(concat(concat(CMDS, INFO), EXTRA), AGENT);
+    /** 控制台里全部的逐项开关（原来的 8 项 + 看已装 App + 加回来的 6 项 + 按目标操作 + 白名单同步）。 */
+    public static final String[] ALL = concat(concat(concat(concat(CMDS, INFO), EXTRA), AGENT), SYNC);
     public static final int FILE_MAX = 256 * 1024, CMD_MAX = 4000;
 
     static String[] concat(String[] a, String[] b) {
@@ -73,20 +78,21 @@ public final class PcRxPolicy {
     public static boolean known(String cmd) {
         for (String c : CMDS) if (c.equals(cmd)) return true;
         if (APP_LIST.equals(cmd)) return true;
+        if (WHITELIST_SYNC.equals(cmd)) return true;
         if (OPERATE.equals(cmd) || FILE_PUT.equals(cmd) || SHORTCUT_RUN.equals(cmd) || SHORTCUT_LIST.equals(cmd) || OPERATE_STATUS.equals(cmd)) return true;
         return extra(cmd);
     }
 
-    /** 加回来的 8 项之一。 */
+    /** 加回来的 6 项之一。 */
     public static boolean extra(String cmd) {
         for (String c : EXTRA) if (c.equals(cmd)) return true;
         return false;
     }
 
-    /** 能让电脑在手机上「动手」的：打开网址、打开 App、改剪贴板；加回来的改设置、写文件、卸载、跑脚本、系统命令。 */
+    /** 能让电脑在手机上「动手」的：打开网址、打开 App、改剪贴板；加回来的改设置、写文件、卸载。 */
     public static boolean dangerous(String cmd) {
         return OPEN_URL.equals(cmd) || OPEN_APP.equals(cmd) || CLIPBOARD.equals(cmd)
-                || SETTING.equals(cmd) || FILE_WRITE.equals(cmd) || UNINSTALL.equals(cmd) || SCRIPT_RUN.equals(cmd) || SYS_EXEC.equals(cmd)
+                || SETTING.equals(cmd) || FILE_WRITE.equals(cmd) || UNINSTALL.equals(cmd)
                 || OPERATE.equals(cmd) || SHORTCUT_RUN.equals(cmd);
     }
 
@@ -97,10 +103,11 @@ public final class PcRxPolicy {
         return cmd;
     }
 
-    /** 各项默认开关（开源版：危险项和加回来的 8 项默认关）。 */
+    /** 各项默认开关（开源版：危险项和加回来的 6 项默认关；白名单同步默认关）。 */
     public static boolean defaultOn(String cmd) {
         String t = toggleOf(cmd);
         if (APP_LIST.equals(t)) return false; // [rel-1123 合并] 用户定：看手机装了哪些 App 默认关，要自己在手机上打开
+        if (WHITELIST_SYNC.equals(t)) return false; // [mika-route E] 白名单同步默认关：电脑可改手机白名单并取走整份
         return known(t) && !dangerous(t) && !extra(t);
     }
 
@@ -119,8 +126,7 @@ public final class PcRxPolicy {
         if (FILE_LIST.equals(cmd)) return "看工作区文件";
         if (UNINSTALL.equals(cmd)) return "卸载 App";
         if (SCRIPT_LIST.equals(cmd)) return "看工作区脚本";
-        if (SCRIPT_RUN.equals(cmd)) return "运行工作区脚本";
-        if (SYS_EXEC.equals(cmd)) return "系统命令";
+        if (WHITELIST_SYNC.equals(cmd)) return "同步白名单";
         if (OPERATE.equals(cmd)) return "按目标操作手机";
         if (FILE_PUT.equals(cmd)) return "接收电脑发来的文件";
         if (SHORTCUT_RUN.equals(cmd) || SHORTCUT_LIST.equals(cmd)) return "运行手机上的快捷指令";
@@ -139,13 +145,12 @@ public final class PcRxPolicy {
         if (OPEN_URL.equals(cmd)) return "只许 http / https；家里 NAS、路由器这类内网地址直接开，带账号密码、疑似仿冒的先在手机上问你";
         if (OPEN_APP.equals(cmd)) return "按包名或桌面上的名字打开；支付 / 银行 / 钱包类先在手机上问你";
         if (FLASHLIGHT.equals(cmd)) return "打开 / 关闭闪光灯";
-        if (SETTING.equals(cmd)) return "亮度、音量、勿扰、铃声、屏幕超时、Wi-Fi、蓝牙；飞行模式、移动数据等走特权通道";
+        if (SETTING.equals(cmd)) return "亮度、音量、勿扰、铃声、屏幕超时、Wi-Fi、蓝牙；飞行模式、移动数据等手机不支持改";
         if (FILE_WRITE.equals(cmd)) return "写进 OneSay 工作区；工作区以外只写共享存储里的普通文件";
         if (FILE_LIST.equals(cmd)) return "列出 OneSay 工作区里的文件";
         if (UNINSTALL.equals(cmd)) return "弹出系统卸载确认，最后由你点；系统 App 和支付 / 银行 / 钱包类先在手机上问你，OneSay 自己不卸";
         if (SCRIPT_LIST.equals(cmd)) return "列出工作区 scripts/ 里的脚本";
-        if (SCRIPT_RUN.equals(cmd)) return "运行工作区 scripts/ 里的 .sh（走特权通道）";
-        if (SYS_EXEC.equals(cmd)) return "走特权通道执行命令；给 App 授权的只生成脚本，不执行；卸载 / 停用支付类和系统 App 先问你";
+        if (WHITELIST_SYNC.equals(cmd)) return "电脑带来的白名单条目会合并进手机，手机整份白名单也会回传给电脑；默认关";
         if (FILE_PUT.equals(cmd)) return "电脑发来的文件存进「下载 / OneSay」（分块传、带校验，重名不覆盖），不会自动打开或安装";
         if (SHORTCUT_RUN.equals(cmd)) return "电脑能看到并运行你在手机上建的快捷指令；快捷指令里打电话、发消息、付款这类照旧在手机上问你";
         if (OPERATE.equals(cmd)) return "电脑上的对话把一句目标交给手机上的 OneSay 自己规划去做（和你在手机上说这句话一样），做完把结果告诉电脑；打电话、发短信、付款、给别人发消息照旧在手机上问你";
@@ -210,10 +215,6 @@ public final class PcRxPolicy {
             String pkg = str(a, "package");
             return pkg.matches("[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z0-9_]+)+") ? null : "要给包名";
         }
-        if (SCRIPT_RUN.equals(cmd)) {
-            String n = str(a, "name");
-            return n.length() == 0 || n.contains("/") || n.contains("\\") || n.startsWith(".") ? "要给 scripts/ 里的脚本文件名" : null;
-        }
         if (OPERATE.equals(cmd)) {
             String g = str(a, "goal");
             if (g.length() == 0) return "没说要手机做什么";
@@ -229,11 +230,6 @@ public final class PcRxPolicy {
             return n.length() > 64 ? "快捷指令名太长" : null;
         }
         if (APP_LIST.equals(cmd)) return str(a, "query").length() > 40 ? "要找的名字太长" : null;
-        if (SYS_EXEC.equals(cmd)) {
-            String c = str(a, "command");
-            if (c.length() == 0) return "没给命令";
-            return c.length() > CMD_MAX ? "命令太长" : null;
-        }
         return null;
     }
 

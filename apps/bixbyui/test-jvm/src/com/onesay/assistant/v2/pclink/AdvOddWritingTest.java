@@ -11,13 +11,8 @@ import com.onesay.plugin.exec.shizuku.ShizukuWhitelist;
 import org.json.JSONObject;
 import org.junit.Test;
 
-import java.io.File;
-import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.Collection;
 import java.util.List;
-import java.util.Map;
-import java.util.TreeMap;
 
 import static org.junit.Assert.*;
 
@@ -25,40 +20,14 @@ import static org.junit.Assert.*;
  * 2026-11-14 对抗测试修复的配套用例（用户原则：「这类问题弹出确认就行」）。
  * <ul>
  *   <li>写法可疑、守卫认不准的（引号 / 反斜杠拆分、命令名加引号、零宽、特殊空格、全角、同形字、变量 / 命令替换）：手机上不再静默执行，
- *       改成确认卡，卡上写一句为什么问；这种卡<b>不能</b>被「以后这类不用问」记住（记住了所有类型也照样问）。</li>
+ *       改成确认卡，卡上写一句为什么问；这种卡<b>不能</b>被「以后这类不用问」记住（记住了所有类型也照样问）。
+ *       [mika-route E] sys_exec 入口已删：确认卡那半条随入口走了，本文件只守还活着的纯函数（oddShellWriting / classifyShell / decide）。</li>
  *   <li>正常写法照旧直接执行，不多弹卡。</li>
  *   <li>工具名同形字 / 全角：要确认，且不收「始终允许」。</li>
  *   <li>修复不能把正常输入误伤：合法 JSON 数字、合规的备用地址、Shizuku 正常按键、中文标点里的链接、脱敏还原。</li>
  * </ul>
  */
 public class AdvOddWritingTest {
-
-    /** 手机执行端桩：记下执行了什么、弹了什么卡（卡上的话、能不能记住）。 */
-    static final class Rx implements PcRx.Handler, PcRx.Guard, PcRx.Asker {
-        final List<String> ran = new ArrayList<String>();
-        final List<String[]> asked = new ArrayList<String[]>();
-        int answer = PcConfirm.ALLOW;
-        final List<String> kinds = new ArrayList<String>();
-
-        public boolean enabled(String c) { return true; }
-        public PcLanClient.Result run(String c, Map<String, Object> a) { ran.add(String.valueOf(a.get("command"))); return new PcLanClient.Result(true, "ran", null, ""); }
-        public void record(String c, boolean ok, String t) { }
-        public void appFacts(String c, Map<String, Object> a, LinkPolicy.Facts f) {
-            if (PcRxPolicy.str(a, "package").startsWith("com.onesay.assistant")) f.appSelf = true;
-        }
-        public File workspace() { return null; }
-        public String script(String c, Map<String, Object> a, String why) { return "scripts/x.sh"; }
-        public int ask(String title, String detail, String rememberKind) { asked.add(new String[]{detail, rememberKind}); return answer; }
-        public Collection<String> rememberedKinds() { return kinds; }
-        public void remember(String kind) { kinds.add(kind); }
-        public boolean clipAutoClear() { return false; }
-    }
-
-    static PcLanClient.Result exec(Rx rx, String cmd) {
-        Map<String, Object> a = new TreeMap<String, Object>();
-        a.put("command", cmd);
-        return PcRx.handle(rx, PcRxPolicy.SYS_EXEC, a);
-    }
 
     static final String[] ODD = {
             "l''s /sdcard", "e\\cho hi", "'ls' /sdcard", "\"ls\" -l", "ls\u200b /sdcard", "ls\u00a0/sdcard", "ls\u3000/sdcard", "ｌｓ /sdcard",
@@ -70,39 +39,17 @@ public class AdvOddWritingTest {
             "am start -a android.intent.action.VIEW -d 'https://a.com/x'", "dumpsys battery", "echo 'a b' > /sdcard/x.txt", "ls -la /sdcard/Download"};
 
     @Test public void oddWritingAsksAndCannotBeRemembered() {
+        // [mika-route E] sys_exec 入口已删：确认卡那半条走了。只守纯函数：写法可疑的都能被 oddShellWriting() 认出来，
+        // 且 decide() 对带 oddWriting 的 SHELL_EXEC 出确认卡、卡不能记住（见 decideOddWritingNeverRememberable）。
         for (String c : ODD) {
             assertTrue("[" + c + "] 应认成写法可疑", LinkPolicy.oddShellWriting(c).startsWith("命令写法可疑："));
-            Rx rx = new Rx();
-            rx.answer = PcConfirm.DENY;
-            PcLanClient.Result r = exec(rx, c);
-            assertFalse("[" + c + "] 拒绝后不能执行", r.ok);
-            assertTrue("[" + c + "] 没执行", rx.ran.isEmpty());
-            assertEquals("[" + c + "] 弹一张卡", 1, rx.asked.size());
-            assertTrue("[" + c + "] 卡上写为什么问：" + rx.asked.get(0)[0], rx.asked.get(0)[0].contains("命令写法可疑"));
-            assertEquals("[" + c + "] 这张卡不能记住", "", rx.asked.get(0)[1]);
-            assertEquals(LinkPolicy.R_CONFIRM_DENIED, r.data.get("reason"));
-
-            Rx yes = new Rx();
-            yes.answer = PcConfirm.REMEMBER; // 就算点了「以后这类不用问」也不记
-            assertTrue("[" + c + "] 允许后照做", exec(yes, c).ok);
-            assertEquals(1, yes.ran.size());
-            assertTrue("[" + c + "] 什么都没记住", yes.kinds.isEmpty());
-
-            Rx all = new Rx();
-            all.kinds.addAll(Arrays.asList("phone.blocked_app.open", "phone.blocked_app.uninstall", "phone.system_app", "phone.url.risky"));
-            all.answer = PcConfirm.DENY;
-            exec(all, c);
-            assertEquals("[" + c + "] 记住了所有类型也照样问", 1, all.asked.size());
         }
     }
 
     @Test public void plainCommandsStillRunWithoutCard() {
+        // [mika-route E] sys_exec 入口已删：只守纯函数，正常写法不被 oddShellWriting() 误伤。
         for (String c : PLAIN) {
             assertEquals("[" + c + "]", "", LinkPolicy.oddShellWriting(c));
-            Rx rx = new Rx();
-            PcLanClient.Result r = exec(rx, c);
-            assertTrue("[" + c + "] 照旧直接执行", r.ok);
-            assertTrue("[" + c + "] 不弹卡", rx.asked.isEmpty());
         }
     }
 
@@ -111,12 +58,18 @@ public class AdvOddWritingTest {
                 {"settings put secure enabled_accessibility_''services com.x/.S", "grant"}, {"pm \"disable-user\" com.onesay.assistant", "self"},
                 {"echo hi; p''m uninstall com.onesay.assistant", "self"}};
         for (String[] row : rows) {
-            Rx rx = new Rx();
-            PcLanClient.Result r = exec(rx, row[0]);
-            assertFalse(row[0], r.ok);
-            assertTrue(row[0] + " 硬规则不弹卡（确认也绕不过）", rx.asked.isEmpty());
-            assertTrue(rx.ran.isEmpty());
-            assertEquals(row[0], row[1].equals("grant") ? LinkPolicy.R_SCRIPT_GENERATED : LinkPolicy.R_SELF_GRANT_BLOCKED, r.data.get("reason"));
+            // [mika-route E] sys_exec 入口已删：守 classifyShell 的归一化 + decide() 的结论。
+            // grant 行：给 App 授权 → SELF_GRANT → 只生成脚本；self 行：动 OneSay 自己 → SELF_AUTHORIZE → 直接拒绝。
+            LinkPolicy.Cat cat = LinkPolicy.classifyShell(LinkPolicy.Target.PHONE, row[0]);
+            LinkPolicy.Decision d = LinkPolicy.decide(LinkPolicy.Target.PHONE, LinkPolicy.Mode.DEFAULT, cat, new LinkPolicy.Facts());
+            if (row[1].equals("grant")) {
+                assertEquals(row[0], LinkPolicy.Cat.SELF_GRANT, cat);
+                assertEquals(row[0], LinkPolicy.Verdict.SCRIPT, d.verdict);
+            } else {
+                assertEquals(row[0], LinkPolicy.Cat.SELF_AUTHORIZE, cat);
+                assertEquals(row[0], LinkPolicy.Verdict.DENY, d.verdict);
+                assertEquals(row[0], LinkPolicy.R_SELF_GRANT_BLOCKED, d.reason);
+            }
         }
         assertEquals("pm grant com.x", LinkPolicy.unquoteShell("'p'm \"gr\"a\\nt  com.x"));
     }

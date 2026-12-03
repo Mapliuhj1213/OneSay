@@ -154,8 +154,9 @@ public class ConsoleGroupsTest {
                 // 功能与权限（本页画的）
                 "悬浮窗", "电池优化白名单", "Root 通道", "麦克风", "屏幕与剪贴板", "其他",
                 // 语音
-                "声纹", "取消录制", "语音问就语音答", "朗读完整回答", "打字问也读出来", "回答后接着听", "显示「正在听 / 识别中」",
-                "唤醒手感", "按下即听", "息屏唤醒时说「我在」", "抢话不丢字", "自适应断句", "思考模式", "唤醒提示音",
+                // [mika-route C] 「声纹」「取消录制」「唤醒提示音」已随 KWS / 声纹下线删除
+                "语音问就语音答", "朗读完整回答", "打字问也读出来", "回答后接着听", "显示「正在听 / 识别中」",
+                "唤醒手感", "按下即听", "息屏唤醒时说「我在」", "抢话不丢字", "自适应断句", "思考模式",
                 // 模型与密钥
                 // [console-align]「API 密钥」一行拆成「主模型 › API Key」与「其他模型与密钥 › 语音识别 Key」（都进 API 密钥面板）
                 "API Key", "语音识别 Key", "视觉模型", "读数类问题直接回答", "邮箱（IMAP）", "浅色外观", "功能插件",
@@ -181,12 +182,15 @@ public class ConsoleGroupsTest {
             assertTrue("朗读页有 " + t, readPart.contains("\"" + t + "\""));
             assertFalse("语音唤醒页没有 " + t, wakePart.contains("\"" + t + "\""));
         }
-        for (String t : new String[]{"声纹", "唤醒手感", "唤醒提示音"}) assertTrue("语音唤醒页有 " + t, wakePart.contains("\"" + t + "\""));
+        // [mika-route C] 「声纹」「唤醒提示音」已随 KWS 下线；唤醒页只剩唤醒手感
+        for (String t : new String[]{"唤醒手感"}) assertTrue("语音唤醒页有 " + t, wakePart.contains("\"" + t + "\""));
+        assertFalse("语音唤醒页没有声纹", wakePart.contains("\"声纹\""));
+        assertFalse("语音唤醒页没有唤醒提示音", wakePart.contains("\"唤醒提示音\""));
         assertFalse("思考模式搬走了", v.contains("k.group(col, \"思考模式\")"));
         assertTrue(src(CON + "AdvancedPage.java").contains("k.group(col, \"思考模式\")"));
         assertTrue("prefs 键不变", readPart.contains("WakeTuning.K_FOLLOWUP") && readPart.contains("WakeTuning.K_LIVE_STATE")
                 && wakePart.contains("WakeTuning.K_SHORT_CHIME") && wakePart.contains("WakeTuning.K_ADAPTIVE_EP"));
-        assertTrue("提醒条 / 状态页的声纹入口仍进语音唤醒", v.contains("this(c, MODE_WAKE);"));
+        assertTrue("语音唤醒页仍可进", v.contains("this(c, MODE_WAKE);"));
     }
 
     // ------------------------------------------------------------------ 状态卡首帧占位（按键 未知 → v9 顶动布局）
@@ -199,7 +203,7 @@ public class ConsoleGroupsTest {
         ConsoleStatus.Snapshot ok = new ConsoleStatus.Snapshot();
         ok.wakeRunning = true;
         ok.micReady = true;
-        ok.rootOk = true;
+        ok.shizukuOk = true; // [mika-route F] rootOk 字段已删
         ok.llmConfigured = true;
         ok.done = true;
         List<ConsoleStatus.Pill> a = ConsoleStatus.pills(pend), b = ConsoleStatus.pills(ok);

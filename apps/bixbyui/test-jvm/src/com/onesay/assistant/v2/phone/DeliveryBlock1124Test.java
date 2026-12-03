@@ -149,6 +149,31 @@ public class DeliveryBlock1124Test {
         assertTrue(p.log.contains("tap " + WANG));
     }
 
+    // ★ P1-6：坐标点（id<0）点别的地址同样要拦 —— 以前 DeliveryBlock 只看 s.id>=0，坐标点能绕过「换哪个地址要用户定」
+    @Test public void modelTappingAnotherAddressByCoordinateIsBlocked() {
+        FakeScreens.Phone p = new FakeScreens.Phone();
+        p.add("co", checkout(true)).add("ok", checkout(false));
+        p.on("co", WANG, "ok").on("co", LI, "ok");
+        // 坐标点在李四按钮正中（屏 1080×2220；李四按钮 y 360–480 → 中心 420 → 归一化 y≈189，x=500）；
+        //   坐标点必须写 target（PhonePlan.validate 的要求），target 与坐标指向同一条地址
+        FakeScreens.Script s = new FakeScreens.Script(
+                "{\"steps\":[{\"do\":\"tap\",\"x\":500,\"y\":189,\"target\":\"李四 北京市海淀区中关村大街27号3单元\"}]}",
+                tap(WANG), "{\"done\":\"好了\"}");
+        AnsHost h = new AnsHost();
+        h.answer = "2";   // 用户要王五
+        // 坐标写法只在 dosteps / 截图模式下解析：只开 dosteps（守卫 / 节奏全关，原行为不变）
+        PhoneAgent a = new PhoneAgent(p, s, h);
+        MikaExec.Flags f = new MikaExec.Flags();
+        f.dosteps = true;
+        a.mika = new MikaExec(f);
+        PhoneAgent.Result r = a.run("帮我下单，付款前停下", null);
+        assertEquals(r.trace.toString(), PhoneAgent.Status.DONE, r.status);
+        assertFalse("模型用坐标点自己挑的李四没点", p.log.contains("tap " + LI));
+        assertTrue(r.trace.toString(), r.trace.toString().contains("delivery tap blocked"));
+        assertTrue(s.users.get(1), s.users.get(1).contains("换哪个地址要用户定"));
+        assertTrue(p.log.contains("tap " + WANG));
+    }
+
     @Test public void noOptionsButSwitchEntryOpensListOnlyThenAsks() {
         FakeScreens.Phone p = new FakeScreens.Phone();
         p.add("co", FakeScreens.screen(PKG, "x.Checkout").text("当前地址超出配送范围").button(CUR).button("切换地址").button("提交订单"));

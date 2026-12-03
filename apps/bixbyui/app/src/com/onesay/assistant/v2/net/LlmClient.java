@@ -21,6 +21,18 @@ import java.net.URL;
  * 本类不依赖它，避免两边同时改动同一文件。
  *
  * <p>无 Android 依赖（不打 Log），可在 JVM 单测里用本地 HttpServer 测。
+ *
+ * <p>★ P0-3 / P0-7：脱敏下沉到传输层 —— 所有经本客户端发往云端模型的请求（{@link #post} / {@link #stream}）
+ * 都在发出前过一遍 {@link com.onesay.assistant.v2.privacy.Redactor}：messages 里的手机号 / 身份证 / 银行卡 /
+ * 邮箱 / 验证码换成占位符；回来的内容（post 的 message.content 与 tool_calls arguments、stream 的每一行）
+ * 按同一份映射换回真实值。调用方（分诊、摘要、简报、诊断、邮件草稿、跑腿、规划、Soul flush、主对话……）
+ * 不用各自脱敏 —— AgentLoop 那条已经有 RedactingLlm 包了一层，再过这里是 no-op（占位符本身不含敏感信息）。
+ * <p>例外（显式标注）：Vision 图片块（content 数组里 type=image_url 的项）不碰 —— 图片本身可能含敏感信息，
+ * 本地无 OCR 脱不了（见 Redactor 类注释；审计 P0-4 未修）。
+ * <p>开关：本层无条件脱敏，不读 PrivacySettings.REDACT（本类刻意无 Android 依赖、拿不到 Context；网关性质，
+ * 最后一道防线）。RedactingLlm 的开关仍管 AgentLoop 那层的映射与恢复。
+ * <p>流式恢复的局限：stream 按行恢复占位符，极少数情况下一个占位符会被拆在两行中间 —— 那时两行各含半个占位符，
+ * 恢复不上，用户看到的是占位符原文而不是真实值（安全，不泄漏；只是显示上多一个占位符）。
  */
 public final class LlmClient {
 
@@ -179,6 +191,61 @@ public final class LlmClient {
         return arr;
     }
 
+    // ---------------- 脱敏（★ P0-3 / P0-7：传输层网关） ----------------
+
+    /** 请求体里的 messages.content 过脱敏（字符串，或 [{text}] 数组；image_url 图片块除外，见类注释）。 */
+    static String redactRequestBody(String jsonBody, com.onesay.assistant.v2.privacy.Redactor red) {
+        if (jsonBody == null || red == null) return jsonBody;
+        try {
+            JSONObject req = new JSONObject(jsonBody);
+            JSONArray messages = req.optJSONArray("messages");
+            if (messages == null) return jsonBody;
+            for (int i = 0; i < messages.length(); i++) {
+                JSONObject m = messages.optJSONObject(i);
+                if (m == null) continue;
+                Object c = m.opt("content");
+                if (c instanceof String) m.put("content", red.redact((String) c));
+                else if (c instanceof JSONArray) {
+                    JSONArray arr = (JSONArray) c;
+                    for (int k = 0; k < arr.length(); k++) {
+                        JSONObject part = arr.optJSONObject(k);
+                        if (part == null) continue;
+                        if ("image_url".equals(part.optString("type"))) continue;   // Vision 图片块除外
+                        if (part.opt("text") instanceof String) part.put("text", red.redact(part.optString("text")));
+                    }
+                }
+            }
+            return req.toString();
+        } catch (Throwable t) {
+            return jsonBody;   // 解析失败：原样发出（这种体本来也不会被服务端接受）
+        }
+    }
+
+    /** 把模型回来的 message 里的占位符按本次映射换回真实值（content 与 tool_calls arguments；rawBody 保留占位符版，不含真实值）。 */
+    static LlmResponse restoreResponse(LlmResponse r, com.onesay.assistant.v2.privacy.Redactor red) {
+        if (r == null || r.message == null || red == null || red.size() == 0) return r;
+        try {
+            Object c = r.message.opt("content");
+            if (c instanceof String) r.message.put("content", red.restore((String) c));
+            else if (c instanceof JSONArray) {
+                JSONArray arr = (JSONArray) c;
+                for (int k = 0; k < arr.length(); k++) {
+                    JSONObject part = arr.optJSONObject(k);
+                    if (part != null && part.opt("text") instanceof String) part.put("text", red.restore(part.optString("text")));
+                }
+            }
+            JSONArray tc = r.message.optJSONArray("tool_calls");
+            if (tc != null) {
+                for (int k = 0; k < tc.length(); k++) {
+                    JSONObject fn = tc.optJSONObject(k) == null ? null : tc.optJSONObject(k).optJSONObject("function");
+                    if (fn != null && fn.opt("arguments") instanceof String) fn.put("arguments", red.restore(fn.optString("arguments")));
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return r;
+    }
+
     // ---------------- 非流式 ----------------
 
     /**
@@ -194,20 +261,24 @@ public final class LlmClient {
      * 总时长不超过 {@link #totalMs()}。两次都失败才把失败交回调用方走原兜底。
      */
     public LlmResponse post(String jsonBody) {
+        // ★ P0-3 / P0-7：发出前脱敏（一次调用一个 Redactor，映射只活在这一次调用里）；回来按同一份映射恢复
+        com.onesay.assistant.v2.privacy.Redactor red = new com.onesay.assistant.v2.privacy.Redactor();
+        String safeBody = redactRequestBody(jsonBody, red);
         long t0 = System.currentTimeMillis();
-        Attempt a = attempt(jsonBody, 1, t0);
+        Attempt a = attempt(safeBody, 1, t0);
         Attempt b = null;
         if (a.emptyBody) {
             trace("[LLM] " + mTag + " 空响应体 → " + EMPTY_RETRY_DELAY_MS + " ms 后重试 1 次");
             sleep(EMPTY_RETRY_DELAY_MS);
-            if (remaining(t0) > mConnectTimeoutMs / 2) b = attempt(jsonBody, 2, t0);
+            if (remaining(t0) > mConnectTimeoutMs / 2) b = attempt(safeBody, 2, t0);
         } else if (a.noFirstByte && mReadTimeoutMs >= sTimeoutRetryMinReadMs
                 && remaining(t0) >= (long) mConnectTimeoutMs + mReadTimeoutMs) {
             trace("[LLM] " + mTag + " " + (a.connectTimeout ? "连接" : "首字节") + "超时 → 取消并重试 1 次");
-            b = attempt(jsonBody, 2, t0);
+            b = attempt(safeBody, 2, t0);
         }
         LlmResponse r = (b != null ? b : a).res;
-        return mBackup ? r : maybeFallback(jsonBody, r);
+        LlmResponse out = mBackup ? r : maybeFallback(safeBody, r);
+        return restoreResponse(out, red);
     }
 
     /**
@@ -355,6 +426,15 @@ public final class LlmClient {
      * 异常会以 {@link StreamStatus#error} 返回而不是抛出。
      */
     public StreamStatus stream(String jsonBody, StreamSink sink) {
+        // ★ P0-3 / P0-7：发出前脱敏；回来的每一行按同一份映射恢复占位符（拆在两行中间的占位符恢复不上，见类注释）
+        final com.onesay.assistant.v2.privacy.Redactor red = new com.onesay.assistant.v2.privacy.Redactor();
+        final String safeBody = redactRequestBody(jsonBody, red);
+        final StreamSink inner = sink;
+        final StreamSink safeSink = inner == null ? null : new StreamSink() {
+            @Override public boolean onLine(String line) {
+                return inner.onLine(line == null ? null : red.restore(line));
+            }
+        };
         StreamStatus st = new StreamStatus();
         HttpURLConnection conn = null;
         BufferedReader in = null;
@@ -363,11 +443,11 @@ public final class LlmClient {
         try {
             com.onesay.assistant.v2.llm.ProviderRoute route = route();
             if (route != null) {
-                com.onesay.assistant.v2.llm.WireRequest wire = routedWire(route, jsonBody, true);
+                com.onesay.assistant.v2.llm.WireRequest wire = routedWire(route, safeBody, true);
                 conn = (HttpURLConnection) new URL(wire.url).openConnection();
                 sendRouted(conn, wire, route);
             } else {
-                conn = open(jsonBody, true);
+                conn = open(safeBody, true);
             }
             st.httpCode = conn.getResponseCode();
             if (st.httpCode != 200) {
@@ -382,7 +462,7 @@ public final class LlmClient {
                 chars += line.length();
                 if (tr == null) {
                     if (LlmResponse.isDoneLine(line)) break;
-                    if (!sink.onLine(line)) {
+                    if (!safeSink.onLine(line)) {
                         st.aborted = true;
                         break;
                     }
@@ -390,7 +470,7 @@ public final class LlmClient {
                 }
                 for (String l : tr.onLine(line)) {   // ★ priv-llm：别家的流式行翻成 OpenAI 格式再交给原来的 sink
                     if (LlmResponse.isDoneLine(l)) break outer;
-                    if (!sink.onLine(l)) {
+                    if (!safeSink.onLine(l)) {
                         st.aborted = true;
                         break outer;
                     }
@@ -400,7 +480,7 @@ public final class LlmClient {
             if (tr != null && !st.aborted && line == null) {
                 for (String l : tr.finish()) {
                     if (LlmResponse.isDoneLine(l)) break;
-                    if (!sink.onLine(l)) { st.aborted = true; break; }
+                    if (!safeSink.onLine(l)) { st.aborted = true; break; }
                 }
             }
             return st;

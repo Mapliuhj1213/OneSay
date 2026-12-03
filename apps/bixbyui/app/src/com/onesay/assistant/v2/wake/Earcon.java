@@ -31,10 +31,9 @@ public final class Earcon {
     public static final int LEGACY_MS = 160;
     public static final double LEGACY_F1 = 880.0, LEGACY_F2 = 1320.0;
 
-    /** 当前短提示音：★ int/1102 起按 {@link WakeCue} 的来源（默认厂商原声，找不到退回方案 A）。 */
+    /** 当前短提示音：Mika 路线固定为方案 A（WakeCue 已下线，不再读厂商原声）。 */
     public static short[] wakeChime() {
-        short[] p = WakeCue.pcm();
-        return p != null && p.length > 0 ? p : chimeA(SAMPLE_RATE);
+        return chimeA(SAMPLE_RATE);
     }
 
     /** 方案 A 按任意采样率合成（回声门按 16 kHz 现算掩码用）。 */

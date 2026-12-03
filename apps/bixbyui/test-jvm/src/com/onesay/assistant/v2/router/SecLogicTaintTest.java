@@ -14,6 +14,8 @@ import org.junit.Test;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 
 import static com.onesay.assistant.v2.router.AgentLoopTest.ScriptedLlm;
 import static com.onesay.assistant.v2.router.AgentLoopTest.call;
@@ -95,6 +97,47 @@ public class SecLogicTaintTest {
         assertTrue(loop.lastRunTainted());
         String sys = llm.messagesSeen.get(0).getJSONObject(0).optString("content");
         assertTrue(sys.contains("【安全规则·不可信数据】"));
+    }
+
+    /** 在第一次模型调用上卡住的假 LLM（第一路跑着不走，第二路来时槽位是占着的）。 */
+    static final class BlockingLlm implements AgentLoop.Llm {
+        final CountDownLatch entered = new CountDownLatch(1);
+        final CountDownLatch release = new CountDownLatch(1);
+        @Override public boolean hasApiKey() { return true; }
+        @Override public JSONObject call(JSONArray messages, JSONArray tools, int maxTokens) {
+            entered.countDown();
+            try { release.await(30, TimeUnit.SECONDS); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+            return AgentLoopTest.say("好的。");
+        }
+    }
+
+    // ★ P0-8：单例 AgentLoop 同一时间只跑一路 —— 第二路等不到槽位就拒绝，不跟第一路共用污点位 / 确认卡
+    @Test public void secondConcurrentRunIsRejectedAndFirstKeepsItsTaint() throws Exception {
+        final BlockingLlm llm = new BlockingLlm();
+        final AgentLoop loop = new AgentLoop(CapabilityRegistry.getInstance(), llm);
+        final Exec exec = new Exec();
+        final AgentLoop.Result[] first = new AgentLoop.Result[1];
+        long savedWait = AgentLoop.BUSY_WAIT_MS;
+        AgentLoop.BUSY_WAIT_MS = 300;   // 测试里不等 10 秒
+        Thread t = new Thread(new Runnable() {
+            @Override public void run() { first[0] = loop.run("第一路", exec, 0); }
+        });
+        try {
+            t.start();
+            assertTrue("第一路应已进模型调用", llm.entered.await(10, TimeUnit.SECONDS));
+            AgentLoop.Result r2 = loop.run("第二路", exec, 0);
+            assertFalse("第二路没跑成", r2.finished);
+            assertTrue("拒绝原因要说明已有任务在跑: " + r2.reason, r2.reason.contains("已有任务正在执行"));
+            llm.release.countDown();
+            t.join(10000);
+            assertFalse("第一路放行后应收工", t.isAlive());
+            assertNotNull(first[0]);
+            assertFalse("第一路干净，污点位不该被第二路污染", first[0].tainted);
+            assertFalse(loop.lastRunTainted());
+        } finally {
+            AgentLoop.BUSY_WAIT_MS = savedWait;
+            llm.release.countDown();
+        }
     }
 
     @Test public void clean_history_keeps_old_behaviour() {

@@ -20,7 +20,7 @@ public final class ForegroundProbe {
     }
 
     static final String TAG = "Suggest";
-    static final String ACTIVITY_CMD = "dumpsys activity activities | grep -m2 -E 'mResumedActivity|mFocusedActivity'";
+    // [mika-route D] ACTIVITY_CMD（dumpsys activity 回退）已删：前台包名只剩 UsageStats 一路
 
     private static volatile String sLastVia = "-";
 
@@ -28,14 +28,10 @@ public final class ForegroundProbe {
         return sLastVia;
     }
 
-    /** @return {pkg, label}；取不到返回 null。 */
+    /** @return {pkg, label}；取不到返回 null。[mika-route D] allowRoot 参数已作废（root 回退已删），保留签名供调用方编译。 */
     public static String[] now(Context ctx, boolean allowRoot) {
         String pkg = viaUsage(ctx);
         String via = "usage";
-        if (pkg == null && allowRoot) {
-            pkg = viaRoot(ctx);
-            via = "root";
-        }
         if (pkg == null) {
             sLastVia = "none";
             return null;
@@ -58,17 +54,6 @@ public final class ForegroundProbe {
                 if (e.getEventType() == UsageEvents.Event.MOVE_TO_FOREGROUND) last = e.getPackageName();
             }
             return last;
-        } catch (Throwable t) {
-            return null;
-        }
-    }
-
-    static String viaRoot(Context ctx) {
-        try {
-            com.onesay.assistant.v2.executor.ShellExecutor.ShellResponse r = new com.onesay.assistant.v2.executor.ShellExecutor(ctx).executePoll(ACTIVITY_CMD);
-            if (r == null || !r.isSuccess()) return null;
-            String[] pa = com.onesay.assistant.v2.vision.screenref.UiDumpParser.parseResumedActivity(r.output);
-            return pa == null ? null : pa[0];
         } catch (Throwable t) {
             return null;
         }

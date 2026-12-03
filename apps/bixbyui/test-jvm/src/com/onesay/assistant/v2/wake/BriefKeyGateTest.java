@@ -7,7 +7,6 @@ import android.content.Context;
 import com.onesay.assistant.v2.brief.BriefControl;
 import com.onesay.assistant.v2.brief.BriefControl.KeyDecision;
 import com.onesay.assistant.v2.brief.BriefIsland;
-import com.onesay.assistant.v2.brief.BriefRemote;
 import com.onesay.assistant.v2.brief.BriefState;
 import com.onesay.assistant.v2.kernel.KernelWiring;
 
@@ -26,33 +25,19 @@ import java.util.List;
  *
  * <p>入口与来源（WakeService 里都汇到两个汇合点之一，汇合点第一行过 {@link WakeAdmission}）：
  * <pre>
- *   按键文件 短按 press        key-file          → requestWakeInternal（以前绕过了判断 = BUG-A1）
- *   按键文件 长按 long          key-gesture-long  → dispatchKeyGesture
- *   按键文件 长按后松手 up(hold) key-gesture-hold  → dispatchKeyGesture
  *   随口记收音（插件回调）       key-file-hold     → requestWakeInternal
  *   按键兜底 Activity           key-activity      → requestWake → requestWakeInternal
- *   守护 v7 冷启动 -e gesture long key-gesture-long（seq 0）→ dispatchKeyGesture
  *   开发页模拟按键              key-sim           → requestWakeInternal
- *   唤醒词 KWS/ASR             voice             → requestWakeInternal（放行）
  *   冷启动排队补发              原来源             → requestWakeInternal
  * </pre>
  */
 public class BriefKeyGateTest {
 
-    final List<String> sent = new ArrayList<String>();
-
     @Before public void setUp() {
         BriefIsland.resetForTestPublic();
-        BriefRemote.setSinkForTest(new BriefRemote.Sink() {
-            @Override public boolean exec(Context ctx, String cmd) {
-                sent.add(cmd);
-                return true;
-            }
-        });
     }
 
     @After public void tearDown() {
-        BriefRemote.setSinkForTest(null);
         BriefIsland.resetForTestPublic();
     }
 
@@ -63,12 +48,6 @@ public class BriefKeyGateTest {
 
     private static long now() {
         return System.currentTimeMillis();
-    }
-
-    private int stops() {
-        int n = 0;
-        for (String c : sent) if (c.endsWith("com.onesay.clock.STOP")) n++;
-        return n;
     }
 
     /** 按键文件通道的一次事件（seq 按 WakeService 的取法）。 */
@@ -86,31 +65,25 @@ public class BriefKeyGateTest {
         playing();
         // 守护 v8：down（只预热，不过闸门）→ press 松手才唤醒
         assertTrue("短按 press（按键文件）：只停简报、不唤醒", keyFile(WakeService.SRC_KEY_FILE, 7));
-        assertEquals(1, stops());
         assertFalse(BriefIsland.isPlayingNow(now()));
         assertTrue("同一次按键的 Activity 通道：一并吞掉", WakeAdmission.briefSwallows(null, WakeService.SRC_KEY_ACTIVITY, 0));
-        assertEquals("不重复发 STOP", 1, stops());
     }
 
     @Test public void shortPressOldDaemonWhilePlaying_stopsBriefOnly() {
         playing();
         assertTrue("旧守护 v5/v6（没有 seq）", keyFile(WakeService.SRC_KEY_FILE, 0));
-        assertEquals(1, stops());
         assertTrue("Activity 通道（时间去抖）", WakeAdmission.briefSwallows(null, WakeService.SRC_KEY_ACTIVITY, 0));
-        assertEquals(1, stops());
     }
 
     @Test public void activityFirstThenFile_sameKeyBothSwallowed() {
         playing();
         assertTrue(WakeAdmission.briefSwallows(null, WakeService.SRC_KEY_ACTIVITY, 0));
         assertTrue("文件通道后到：Activity 那边不知道 seq → 时间去抖吞掉", keyFile(WakeService.SRC_KEY_FILE, 12));
-        assertEquals(1, stops());
     }
 
     @Test public void simulatedKeyWhilePlaying_stopsBriefOnly() {
         playing();
         assertTrue("开发页模拟 Bixby 键（key-sim）同样只停简报", WakeAdmission.briefSwallows(null, WakeService.SRC_KEY_SIM, 0));
-        assertEquals(1, stops());
     }
 
     // ------------------------------------------------------------------ 简报在播：长按
@@ -119,10 +92,8 @@ public class BriefKeyGateTest {
         playing();
         // 守护 v8：down → long（不交记一记）→ 按住 ≥ 2 s 松手 up（不交随口记）
         assertTrue("长按 long：只停简报，不交插件", gesture("long", 8));
-        assertEquals(1, stops());
         assertTrue("同一次长按松手 hold：吞掉", gesture("hold", 8));
         assertTrue("同一次按键的随口记收音（key-file-hold）：吞掉", keyFile(WakeService.SRC_KEY_FILE + "-hold", 8));
-        assertEquals("只发一次 STOP", 1, stops());
     }
 
     @Test public void longPressV7WhilePlaying_pressThenLong() {
@@ -130,13 +101,11 @@ public class BriefKeyGateTest {
         // 守护 v7：按下就写 press，满 800 ms 再写 long
         assertTrue(keyFile(WakeService.SRC_KEY_FILE, 9));
         assertTrue("同一次按键的 long：吞掉，不交记一记", gesture("long", 9));
-        assertEquals(1, stops());
     }
 
     @Test public void coldStartLongGestureWhilePlaying() {
         playing();
         assertTrue("守护 v7 冷启动 -e gesture long（没 seq）", gesture("long", 0));
-        assertEquals(1, stops());
     }
 
     @Test public void sameSeqSwallowedBeyondTimeWindow_pure() {
@@ -163,7 +132,6 @@ public class BriefKeyGateTest {
         assertTrue(keyFile(WakeService.SRC_KEY_FILE, 10));
         assertFalse("停完简报紧接着再按一次（新 seq）= 正常唤醒", keyFile(WakeService.SRC_KEY_FILE, 11));
         assertFalse("长按也一样", gesture("long", 12));
-        assertEquals(1, stops());
     }
 
     // ------------------------------------------------------------------ 简报没在播：照常
@@ -178,7 +146,7 @@ public class BriefKeyGateTest {
         assertFalse(WakeAdmission.briefSwallows(null, WakeService.SRC_KEY_ACTIVITY, 0));
         assertFalse(WakeAdmission.briefSwallows(null, WakeService.SRC_KEY_SIM, 0));
         assertFalse(WakeAdmission.briefSwallows(null, WakeService.SRC_VOICE, 0));
-        assertTrue("没发任何简报命令", sent.isEmpty());
+
     }
 
     @Test public void briefFinished_keyWakesNormally() {
@@ -187,7 +155,7 @@ public class BriefKeyGateTest {
         assertFalse(BriefIsland.isPlayingNow(now()));
         assertFalse("播完了：按键照常唤醒", keyFile(WakeService.SRC_KEY_FILE, 5));
         assertFalse(gesture("long", 6));
-        assertTrue(sent.isEmpty());
+
     }
 
     // ------------------------------------------------------------------ 唤醒词： 规则
@@ -196,7 +164,7 @@ public class BriefKeyGateTest {
         playing();
         assertFalse("唤醒词照常唤醒（不停简报）", WakeAdmission.briefSwallows(null, WakeService.SRC_VOICE, 0));
         assertFalse("「✦ 语音」继续聆听也不拦", WakeAdmission.briefSwallows(null, WakeService.SRC_VOICE + "-ui", 0));
-        assertTrue(sent.isEmpty());
+
         assertTrue("简报还在播", BriefIsland.isPlayingNow(now()));
         // 唤醒后说的 4 条裸短句由 BriefPlugin（L0）按 BriefIsland 的活跃 / 在播接管
         long t = now();
@@ -271,18 +239,15 @@ public class BriefKeyGateTest {
         String rwi = body(w, "private synchronized void requestWakeInternal(String source, boolean conversation)");
         int gate = rwi.indexOf("if (briefSwallowsKey(source)) return;");
         assertTrue("闸门在 requestWakeInternal 最前面", gate > 0 && gate < rwi.indexOf("pausedBlocks(source)"));
-        for (String later : new String[] {"if (!sMicReady)", "mVpRecording || mEnrollSession", "TtsSpeaker.stopAll()",
+        for (String later : new String[] {"if (!sMicReady)", "TtsSpeaker.stopAll()",
                 "armCaptureWindow(now, wantWindow)", "playWakeSounds(alt)", "mLastWakeSource = source"}) {
             assertTrue("闸门先于 " + later, rwi.indexOf(later) > gate);
         }
         assertEquals("briefSwallowsKey 只在 requestWakeInternal 调一次", 2, count(w, "briefSwallowsKey("));
         assertTrue(body(w, "private boolean briefSwallowsKey(String source)")
                 .contains("WakeAdmission.briefSwallows(this, source, WakeAdmission.seqFor(source, mKeySeq))"));
-        // 手势汇合点
-        String dkg = body(w, "static void dispatchKeyGesture(final Context app, final String gesture, final int seq)");
-        int g = dkg.indexOf("WakeAdmission.briefSwallows(app, WakeAdmission.gestureSource(gesture), seq)");
-        assertTrue("手势闸门在交插件之前", g > 0 && g < dkg.indexOf("FeatureKernel.get().onKeyGesture(app, gesture)"));
-        assertEquals("WakeService 里闸门只有两处（唤醒汇合点 + 手势汇合点）", 2, count(w, "WakeAdmission.briefSwallows("));
+        // [mika-route C] 手势汇合点（dispatchKeyGesture）已随按键文件监听删除；闸门只剩唤醒汇合点一处
+        assertEquals("WakeService 里闸门只有一处（唤醒汇合点）", 1, count(w, "WakeAdmission.briefSwallows("));
         // 旧位置拿掉了：requestWake 不再单独判断（不能各入口各一份）
         String rw = body(w, "public static void requestWake(String source, boolean conversation)");
         assertFalse(rw.contains("onKeyWake") || rw.contains("briefSwallows"));
@@ -294,21 +259,17 @@ public class BriefKeyGateTest {
         // 唤醒入口都调 requestWakeInternal（短按 / 随口记收音 / 模拟键 / 唤醒词 / 冷启动补发 / requestWake）
         // [ci-1114] 开源版没有 厂商键守护的按键文件短按热路径了：原始按键双击 → Entries.fire(KEY_WAKE) → Entries.doSummon
         //   → WakeService.requestWake → requestWakeInternal，仍过同一个简报闸门。按当前写法更新（调用点 7 → 6，闸门断言不放宽）
-        assertTrue("原始按键双击走入口注册表", w.contains("com.onesay.assistant.v2.entry.Entries.fire(WakeService.this, com.onesay.assistant.v2.entry.BuiltinEntries.KEY_WAKE,"));
+        // [mika-route C] 原始按键双击 → Entries.fire(KEY_WAKE) 那一跳随 dispatchKeyGesture 删除；双击入口本身（DoubleTap）已删，按键只剩电源广播 + 音量长按 → KeyWake → requestWake
         assertTrue("入口唤起汇入 requestWake", KernelWiring.src("app/src/com/onesay/assistant/v2/entry/Entries.java").contains("WakeService.requestWake(source, false);"));
         assertTrue("随口记收音", w.contains("w.requestWakeInternal(SRC_KEY_FILE + \"-hold\", false);"));
         assertTrue("模拟按键", w.contains("requestWakeInternal(SRC_KEY_SIM, false);"));
-        assertTrue("唤醒词", body(w, "private void wakeOnce()").contains("requestWakeInternal(SRC_VOICE, false);"));
         assertTrue("冷启动补发", w.contains("requestWakeInternal(it.value[0], \"1\".equals(it.value[1]));"));
-        assertEquals("requestWakeInternal 的调用点（定义 1 + 5 处）没有新增绕路", 6,
+        assertEquals("requestWakeInternal 的调用点（定义 1 + 4 处）没有新增绕路", 5,
                 count(w, "requestWakeInternal(") - count(w, "requestWakeInternal()"));
-        assertTrue(body(w, "private void onLongGesture(boolean silent, int seq)").contains("dispatchKeyGesture(getApplicationContext(), \"long\", seq);"));
-        assertTrue("冷启动 Activity 的 2 参版本只转发", body(w, "public static void dispatchKeyGesture(final Context app, final String gesture)")
-                .contains("dispatchKeyGesture(app, gesture, 0);"));
-        // 按键兜底 Activity：短按走 requestWake，冷启动长按走 dispatchKeyGesture
+        // 按键兜底 Activity：短按走 requestWake（冷启动长按分发已随 dispatchKeyGesture 删除）
         String act = KernelWiring.src("app/src/com/onesay/assistant/WebViewUiActivity.java");
         assertTrue(act.contains("WakeService.requestWake(WakeService.SRC_KEY_ACTIVITY, conversation);"));
-        assertTrue(act.contains("WakeService.dispatchKeyGesture(getApplicationContext(), \"long\");"));
+        assertFalse(act.contains("dispatchKeyGesture"));
     }
 
     @Test public void wiring_noOtherCopiesOfTheJudgement() throws Exception {
@@ -330,7 +291,8 @@ public class BriefKeyGateTest {
             boolean testDriver = f.getPath().replace('\\', '/').contains("/v2/test/");
             if (!name.equals("FeatureKernel.java") && !testDriver) gestureCalls += count(s, "FeatureKernel.get().onKeyGesture(");
         }
-        assertEquals("插件收按键手势只有 dispatchKeyGesture 一个口子", 1, gestureCalls);
+        // [mika-route C] dispatchKeyGesture 已删：插件不再收按键手势，onKeyGesture 调用点应为 0
+        assertEquals("按键手势分发已删，插件不再收按键手势", 0, gestureCalls);
         // ACTION_SHOW（面板 + 文字指令注入）不是按键 / 唤醒：不开麦、不过简报闸门；「停」之类由 L0  规则处理
         String fss = KernelWiring.src("app/src/com/onesay/assistant/v2/ui/FloatingSheetService.java");
         int a = fss.indexOf("} else if (ACTION_SHOW.equals(action)) {");

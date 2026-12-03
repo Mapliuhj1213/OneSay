@@ -51,10 +51,9 @@ public final class BriefIsland {
                 wasRunning = BriefState.isRunning(sLast);
                 reset();
             }
-            Log.i(TAG, "[BRIEF] 岛上点了停止 → 移除简报活动" + (wasRunning ? "，并让 v2 停播（STOP）" : ""));
+            Log.i(TAG, "[BRIEF] 岛上点了停止 → 移除简报活动" + (wasRunning ? "（v2 侧 STOP 已暂停：Mika 路线，伴侣接口未落地，时钟可能继续播）" : ""));
             channel().cleanupBg(id);
-            // lane-a 第 2 项：「停止」要真的停 v2（root 广播 STOP），不只是把岛上的活动拿掉
-            if (wasRunning) BriefRemote.send(sApp, BriefControl.Cmd.STOP, -1);
+            // [mika-route D] lane-a 第 2 项的 root 广播 STOP 已删：只清岛上活动，不再让 v2 停播
         }
         @Override public void onRemindDone(String id) { }
         @Override public void onRemindSnooze(String id) { }
@@ -185,7 +184,7 @@ public final class BriefIsland {
         if (d == BriefControl.KeyDecision.STOP_AND_SWALLOW) {
             Log.i(TAG, "[BRIEF] 简报播放中按了 Bixby 键（src=" + source + (seq > 0 ? " seq=" + seq : "") + "）→ 只停简报，本次不唤醒");
             channel().cleanupBg(BriefState.ISLAND_ID);
-            BriefRemote.send(ctx != null ? ctx : sApp, BriefControl.Cmd.STOP, -1);
+            // [mika-route D] root 广播 STOP 已删：只清岛上活动，本次按键不唤醒的本地语义不变，v2 侧不停播
         } else {
             Log.i(TAG, "[BRIEF] 同一次按键的另一路通道 / 后续事件（src=" + source + (seq > 0 ? " seq=" + seq : "") + "）→ 一并吞掉");
         }

@@ -13,7 +13,8 @@ import static org.junit.Assert.*;
 
 /**
  * 找茬 · 电脑联动执行策略（LinkPolicy.decide）：被控端 × 沙箱档 × 审批策略 × 类别 × 事实。
- * 电脑：9 种两轴组合 × 全部类别 × {默认事实, 安全插件拦下}；手机（不走两轴）：全部类别 × 6 种事实。
+ * 电脑：9 种两轴组合 × 全部类别 × {默认事实, 安全插件拦下}；手机（不走两轴）：全部类别 × 6 种事实
+ * （除 RUN_WS_SCRIPT / SHELL_EXEC：[mika-route E] 手机端已删这两个入口，phoneCat 不再返回它们）。
  * 断言来自类注释与 decide() 注释：
  * <ul>
  *   <li>三条硬规则：远程 / 语音批准 → voice_approval_blocked；付款最后一下 → pay_needs_user_tap；自授权 → self_grant_blocked；
@@ -36,8 +37,10 @@ public class AdvLinkPolicyMatrixTest {
             for (LinkPolicy.Approval ap : LinkPolicy.Approval.values())
                 for (LinkPolicy.Cat c : LinkPolicy.Cat.values())
                     for (String f : new String[]{"default", "plugin"}) out.add(new Object[]{"PC", sb, ap, c, f});
-        for (LinkPolicy.Cat c : LinkPolicy.Cat.values())
+        for (LinkPolicy.Cat c : LinkPolicy.Cat.values()) {
+            if (c == LinkPolicy.Cat.RUN_WS_SCRIPT || c == LinkPolicy.Cat.SHELL_EXEC) continue; // [mika-route E] 手机端已删这两个入口
             for (String f : PHONE_FACTS) out.add(new Object[]{"PHONE", LinkPolicy.Sandbox.WORKSPACE_WRITE, LinkPolicy.Approval.UNTRUSTED, c, f});
+        }
         return out;
     }
 

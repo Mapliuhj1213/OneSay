@@ -222,15 +222,17 @@ public final class IslandSmartHooks {
         }
     }
 
-    /** 读 root 一次（只读命令，走 executePoll：通道忙就跳过，1.5 s 上限）；BUSY 时 2 s 后再试一次。失败 → null。 */
+    /** 读一次（只读命令，走 executePoll，1.5 s 上限）。[mika-route D] 只放行 Shizuku 白名单内的命令：
+     * 这里的 dumpsys audio / media.camera / media.audio_policy 管道都不在白名单内 → 直接返回 null，
+     * 调用方已按 null 处理（认不出归属就不显示，见 micPackages / camPackages / policySessions）。 */
     static String rootRead(String cmd) {
         try {
+            if (sApp == null) return null;
+            com.onesay.plugin.exec.shizuku.ShizukuWhitelist wl =
+                    new com.onesay.plugin.exec.shizuku.ShizukuWhitelist(sApp.getPackageName());
+            if (!wl.check(cmd).allowed) return null;
             com.onesay.assistant.v2.executor.ShellExecutor sh = new com.onesay.assistant.v2.executor.ShellExecutor(sApp);
             com.onesay.assistant.v2.executor.ShellExecutor.ShellResponse r = sh.executePoll(cmd);
-            if (r != null && r.isBusy) {
-                try { Thread.sleep(2000L); } catch (InterruptedException ignored) { }
-                r = sh.executePoll(cmd);
-            }
             if (r == null || !r.isSuccess()) return null;
             return r.output;
         } catch (Throwable t) {
@@ -396,9 +398,16 @@ public final class IslandSmartHooks {
         NoticeHooks.post(app, CallNotices.inCall(who, since, sMuted, sSpeaker));
     }
 
+    /** [mika-route D] 按键只放行 Shizuku 白名单内的键码：接听（5）/ 挂断（6）等全局键被白名单禁了 → 直接不执行。
+     * 因此来电自动接听 / 挂断的 root 按键一路已停用，调用方只在真响铃时调（无声失败）。 */
     static void rootKey(int code) {
         try {
-            new com.onesay.assistant.v2.executor.ShellExecutor(sApp).execute("input keyevent " + code);
+            if (sApp == null) return;
+            com.onesay.plugin.exec.shizuku.ShizukuWhitelist wl =
+                    new com.onesay.plugin.exec.shizuku.ShizukuWhitelist(sApp.getPackageName());
+            String cmd = "input keyevent " + code;
+            if (!wl.check(cmd).allowed) return;
+            new com.onesay.assistant.v2.executor.ShellExecutor(sApp).execute(cmd);
         } catch (Throwable ignored) {
         }
     }

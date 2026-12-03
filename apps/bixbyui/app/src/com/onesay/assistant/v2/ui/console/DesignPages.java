@@ -24,7 +24,7 @@ final class DesignPages {
     static final String[] DAILY = {"callback", "s3", "sched", "planner", "brief"};
     static final String[] ACT = {"phone", "apifirst", "errand", "suggest"};
     static final String[] CONNECT = {"pclink", "conn", "rain"};
-    static final String[] MORE = {"phongent", "vyrse", "diag", "summary"};
+    static final String[] MORE = {"phongent", "diag", "summary"};
 
     /** 首页「插件」一行的「已开 N 个」：数用户能看到的插件里开着的。后台线程。 */
     static int countOnPlugins(Context app) {
@@ -145,7 +145,6 @@ final class DesignPages {
                     com.onesay.assistant.v2.kernel.plugins.QuickNotePlugin.SWITCH.on(c.act), new ConsoleHost.Toggle() {
                 @Override public void onToggle(boolean on) {
                     com.onesay.assistant.v2.kernel.plugins.QuickNotePlugin.SWITCH.set(c.act, on);
-                    com.onesay.assistant.v2.wake.WakeService.syncGestureFlag(c.act);
                 }
             }, new Runnable() {
                 @Override public void run() {

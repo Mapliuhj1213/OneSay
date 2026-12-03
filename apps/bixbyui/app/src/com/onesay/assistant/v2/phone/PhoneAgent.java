@@ -223,6 +223,8 @@ public final class PhoneAgent {
     private int mLastTapX = -1, mLastTapY = -1;
     /** 动作前的画面指纹（树不可用时判断画面变没变）。 */
     private String mFrameBefore;
+    /** ★ exec-chain P6：浏览器里看不见时改走 Play 商店的提示只给一次。 */
+    private boolean mPlayHintGiven;
     /** 这次任务要打开 / 开局所在的 App（reset_app 没写 app 时退回它）。 */
     private String mTaskPkg;
 
@@ -233,7 +235,26 @@ public final class PhoneAgent {
 
     /** 这一屏要不要以截图为准。 */
     private boolean blindNow(UiTree u) {
-        return GROUND && !legacyOneStep && mD instanceof GroundDriver && ScreenGround.treeBlind(u);
+        if (!GROUND || legacyOneStep || !(mD instanceof GroundDriver)) return false;
+        if (ScreenGround.treeBlind(u)) return true;
+        // ★ exec-chain P6：浏览器里 WebView 内容读不到（Chrome 那页只有 6 个元素、还是 ok 质量，treeBlind 不认）→ 也算看不见
+        return isBrowserPkg(u) && u.els.size() <= ScreenGround.THIN_ELS;
+    }
+
+    /** ★ exec-chain P6：是不是浏览器（WebView 内容树里看不到）。 */
+    static boolean isBrowserPkg(UiTree u) {
+        if (u == null || u.pkg == null) return false;
+        String p = u.pkg;
+        return "com.android.chrome".equals(p) || "com.sec.android.app.sbrowser".equals(p)
+                || "org.mozilla.firefox".equals(p) || "com.mozilla.firefox".equals(p)
+                || "com.microsoft.emmx".equals(p) || p.contains("browser");
+    }
+
+    /** ★ exec-chain P6：任务是不是要安装 / 下载东西。 */
+    static boolean installGoal(String goal) {
+        if (goal == null) return false;
+        String g = goal.toLowerCase(java.util.Locale.ROOT);
+        return g.contains("安装") || g.contains("下载") || g.contains("install") || g.contains("download");
     }
 
     private String frameNow() {
@@ -262,6 +283,15 @@ public final class PhoneAgent {
     }
 
     /**
+     * ★ exec-chain P5：驱动可选实现：直接跳到系统设置某一页（settings 步骤用）。不实现 = 步骤报「不支持」，
+     * 模型只能去设置首页自己找——和改前一样。
+     */
+    public interface SettingsOpener {
+        /** 直接打开设置页（wifi / bluetooth / battery / about / display / sound / notification / apps）；成功 true。 */
+        boolean openSettings(String page);
+    }
+
+    /**
      * [chat-1124] 打开前核对「用户说的 App」：名字 → 包名、要打开的包和用户点名的对不对得上、前台有没有漂到别的 App。
      * null = 不核对（和改前一样）。
      */
@@ -277,6 +307,8 @@ public final class PhoneAgent {
     }
 
     public AppGuard appGuard;
+    /** ★ exec-chain P3：开局已装核对（PhoneHooks 填）：点名的应用装没装 + 哪个商店已装，拼进每一轮提示的最前面。 */
+    public String installedNote = "";
     /** [exec-ground-1124] 上一次 launch 步骤解析出的包名（弹窗核对用）。 */
     private String mResolvedLaunch;
 
@@ -415,6 +447,8 @@ public final class PhoneAgent {
         if (visionOff) res.trace.add("vision off (no key)");
         // [fix-1123-dexec B40] 先看现状：开局这一屏写进每一轮提示（已满足的步骤跳过、从当前位置接着走、每步后判断完成没有）
         String stateNote = STATE_FIRST ? StateFirst.note(screen, mD instanceof LaunchInfo && ((LaunchInfo) mD).lastLaunchSkipped()) : "";
+        if (installedNote != null && installedNote.length() > 0)   // ★ exec-chain P3：已装核对放最前面
+            stateNote = installedNote + (stateNote.length() > 0 ? "\n" + stateNote : "");
         // [fix-1123-dexec B39] 刚打开目标 App，前台却是别的包、而且读不到内容（多半是系统的「是否打开」安全框）：
         //   能看图就让模型先看一眼；看图也用不了就请用户手动点一下，点完继续
         if (JUMP_GATE && startPkg != null && startPkg.length() > 0 && unreadableForeign(screen, startPkg) && !LaunchDialog.systemPkg(screen.pkg)) {
@@ -485,6 +519,13 @@ public final class PhoneAgent {
                 if (budget.unattended) {   // 无人值守：没人能回答「还要继续吗」→ 收尾
                     return finish(res, Status.FAILED, "", budget.unfinishedReason(), budget, t0);
                 }
+                if (v == TaskBudget.Verdict.STUCK) {
+                    // ★ exec-chain P2：卡住 = 连续 3 轮界面没动，问「还要继续吗」没有意义（上一轮 T2 问完继续又绕 30+ 轮）。
+                    // 直接收尾：把最后一批执行报告截一段当部分结果带给用户，不再等用户接话。
+                    String partial = lastBatchReport == null ? "" : lastBatchReport;
+                    if (partial.length() > 300) partial = partial.substring(0, 300) + "…";
+                    return finish(res, Status.FAILED, partial, budget.reason, budget, t0);
+                }
                 long w0 = mD.now();
                 String[] sup = new String[1];
                 String title = v == TaskBudget.Verdict.STUCK ? "好像卡住了：" + budget.reason : budget.reason + "，还要继续吗？";
@@ -501,6 +542,11 @@ public final class PhoneAgent {
             String desc = null;
             byte[] shot = null;
             boolean blind = blindNow(screen);
+            if (blind && isBrowserPkg(screen) && installGoal(goal) && !mPlayHintGiven) {
+                // ★ exec-chain P6：浏览器里看不到网页内容，别在里面找下载——改走 Play 商店搜名字安装（只提示一次）
+                mPlayHintGiven = true;
+                history.add("（浏览器里看不到网页内容：别在浏览器里找下载，改用 launch 打开 com.android.vending（Play 商店），在里面搜名字安装）");
+            }
             if (groundCapable(visionOff) && (wantShot || blind)) {   // [exec-ground-1124] 截图模式：把截图本身发给主模型
                 try {
                     shot = ((GroundDriver) mD).groundShot(mLastTapX, mLastTapY);
@@ -670,6 +716,14 @@ public final class PhoneAgent {
                 plan.steps.clear();
                 plan.steps.add(first);
             }
+            // ★ exec-chain P3：模型想用现成的 App 顶替目标（T3 教训：三星计算器顶替 OpenCalc）→ 整批拒掉，逼它先核实目标装没装
+            if (plan.kind == PhonePlan.Kind.STEPS && plan.note != null
+                    && (plan.note.contains("顶替") || plan.note.contains("先用现有") || plan.note.contains("先用现成的") || plan.note.contains("代替"))) {
+                lastBatchReport = "目标物未达成，不许用现有的顶替：先核实目标装了没有，没装就走安装链（去已装的应用商店搜名字安装），不要猜包名、不要直接用别的 App 交差。";
+                history.add("（想用现成的顶替，已拒）");
+                res.trace.add("substitution rejected: " + clip(plan.note, 80));
+                continue;
+            }
             // ④ 执行这一批
             BatchResult br = runBatch(plan, screen, budget, stepNo, res);
             stepNo = br.stepNo;
@@ -779,8 +833,10 @@ public final class PhoneAgent {
                 rep.append("第 ").append(i + 1).append(" 步 ").append(s).append(" 没执行：").append(bad).append(receipt(res, StepReceipt.ofValidate(bad))).append("\n");
                 break;
             }
-            if (mDeliveryActive && cur != null && (s.op.equals("tap") || s.op.equals("long")) && s.id >= 0) {   // ★ fix/chat-vision-1124 第 1 条
-                UiTree.El te = cur.find(s.id);
+            // ★ P1-6：坐标点（s.id<0）也要过 DeliveryBlock —— 以前只拦 id>=0 的点，模型用坐标点另一个地址就能绕过
+            //   「换哪个地址要用户定」。元素经 SensitiveGuard.target() 解析（id / 坐标都走它）。
+            if (mDeliveryActive && cur != null && (s.op.equals("tap") || s.op.equals("long"))) {   // ★ fix/chat-vision-1124 第 1 条
+                UiTree.El te = SensitiveGuard.target(s, cur);
                 String db = DeliveryBlock.tapBlocked(te, mDeliveryChosen, mDeliveryEntryUsed ? null : mDeliveryEntry);
                 if (db != null) {
                     res.trace.add("delivery tap blocked [" + s.id + "]");
@@ -947,7 +1003,16 @@ public final class PhoneAgent {
             UiTree prev = cur;
             cur = after;
             if (mika != null && mika.stopReason != null) break;   // ★ mika-plug：守卫叫停
-            if (wait.startsWith("没等到")) break;   // 条件没满足：交回模型
+            if (wait.startsWith("没等到")) {
+                // ★ exec-chain P4：期望文字没等到 ≠ 动作失败。动作本身成功（效果正常）、且没等到的只是文字期望（不是打开/元素类期望）时，
+                // 接着做下一步，别整批断掉（T6：输入框的 tap 没等到期望就断，type 永远轮不到）。动作失败或打开类期望没满足时照旧交回模型；
+                // 下一步的 unexpected() 检查还在（下一步要点的元素不见了就断）。
+                if (!effectOk(effect) || !textExpectOnly(s)) break;
+                // 下一步是返回键：它的意思取决于现在在哪一页——期望的页面没到，返回会走错地方，不断批
+                // （真机回归：点了只收起搜索框、没等到新页面就不该按返回）。
+                if (i + 1 < plan.steps.size() && isBackStep(plan.steps.get(i + 1))) break;
+                rep.append("（期望文字没等到，但动作已生效，继续下一步）\n");
+            }
             if (blindStep && !changed && !s.op.equals("wait") && !s.isWaitUntil() && !s.op.equals("launch") && !s.op.equals("reset_app")) {   // [exec-ground-1124] 看不见文字、画面也没变：不接着盲点
                 if (i < plan.steps.size() - 1) rep.append("画面没变，剩下 ").append(plan.steps.size() - i - 1).append(" 步交回给你，先看新截图再排。\n");
                 break;
@@ -1013,6 +1078,14 @@ public final class PhoneAgent {
         }
         if (s.op.equals("wait") || s.isWaitUntil()) return "等待";
         if (s.op.equals("reset_app")) return resetApp(s.app, cur);   // [exec-ground-1124]
+        if (s.op.equals("settings")) {   // ★ exec-chain P5：直跳系统设置页（不用在设置首页翻找）
+            if (!(mD instanceof SettingsOpener)) return "不支持：这台手机打不开设置页";
+            try {
+                return ((SettingsOpener) mD).openSettings(s.page) ? "已打开设置「" + s.page + "」" : "打开设置「" + s.page + "」失败";
+            } catch (Throwable t) {
+                return "打开设置「" + s.page + "」失败";
+            }
+        }
         return "不支持";
     }
 
@@ -1531,11 +1604,17 @@ public final class PhoneAgent {
 
     static boolean untilMet(PhonePlan.Step s, UiTree t) {
         if (t == null) return false;
-        if (s.untilText.length() > 0 && !t.hasText(s.untilText)) return false;
-        if (s.untilGone.length() > 0 && t.hasText(s.untilGone)) return false;
+        if (s.untilText.length() > 0 && !hasTextAliased(t, s.untilText)) return false;
+        if (s.untilGone.length() > 0 && hasTextAliased(t, s.untilGone)) return false;
         if (s.untilEl.length() > 0 && !hasEl(t, s.untilEl)) return false;
         if (s.untilElGone.length() > 0 && hasEl(t, s.untilElGone)) return false;
         return true;
+    }
+
+    /** ★ exec-chain P5：文字条件也走设置别名展开（和 untilEl 一样）——等「关于手机」时「我的手机」出现也算。 */
+    static boolean hasTextAliased(UiTree t, String w) {
+        for (String n : SettingsAlias.namesFor(w)) if (t.hasText(n)) return true;
+        return false;
     }
 
     /** 名字或资源 id（不分大小写）含这个词的元素。 */
@@ -1608,6 +1687,25 @@ public final class PhoneAgent {
         return "页面稳定";
     }
 
+    /** ★ exec-chain P4：这一步的动作效果算不算成功（失败词出现 = 没成功）。 */
+    static boolean effectOk(String effect) {
+        if (effect == null) return false;
+        return effect.indexOf("失败") < 0 && effect.indexOf("打不开") < 0 && effect.indexOf("没打开") < 0
+                && effect.indexOf("不支持") < 0 && effect.indexOf("没退") < 0 && effect.indexOf("读回") < 0;
+    }
+
+    /** ★ exec-chain P4：没等到的条件是不是纯文字期望（expect / expect_gone / until 文本）。打开类（expect_app）或元素类（untilEl）期望没满足时不算。 */
+    static boolean textExpectOnly(PhonePlan.Step s) {
+        if (s.expectApp.length() > 0) return false;
+        if (s.untilEl.length() > 0 || s.untilElGone.length() > 0) return false;
+        return s.expect.length() > 0 || s.expectGone.length() > 0 || s.untilText.length() > 0 || s.untilGone.length() > 0;
+    }
+
+    /** ★ exec-chain P4：这一步是不是按返回（op back，或 key back）——意思取决于当前页，期望页面没到时不能接着按。 */
+    static boolean isBackStep(PhonePlan.Step s) {
+        return s.op.equals("back") || (s.op.equals("key") && "back".equals(s.key));
+    }
+
     /** 下一步之前界面意外变化：换了 App（这一步不是 launch/back/home、下一步也没写 expect_app）或冒出了对话框。 */
     static String unexpected(UiTree prev, UiTree after, PhonePlan.Step s, PhonePlan.Step next) {
         boolean nav = s.op.equals("launch") || s.op.equals("back") || s.op.equals("home") || s.expectApp.length() > 0;
@@ -1678,6 +1776,7 @@ public final class PhoneAgent {
         String n = e == null ? "" : clip(e.label, 6);
         if (n.length() == 0 && s.x >= 0 && s.target != null && s.target.length() > 0) n = clip(s.target, 6);   // [exec-ground-1124] 坐标点用 target
         if (s.op.equals("reset_app")) return "回首页";
+        if (s.op.equals("settings")) return "打开设置";
         if (s.op.equals("tap")) return n.length() > 0 ? "点" + n : "点击";
         if (s.op.equals("type")) return "输入";
         if (s.op.equals("scroll")) return "滚动";

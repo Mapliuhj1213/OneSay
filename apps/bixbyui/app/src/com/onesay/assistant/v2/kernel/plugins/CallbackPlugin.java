@@ -280,9 +280,9 @@ public final class CallbackPlugin extends FeaturePlugin {
         final ConsoleHost.Row[] rows = new ConsoleHost.Row[5];
         String[] names = {"Doze 白名单", "后台运行（appops）", "前台服务", "下一次闹钟", "最近 7 天"};
         for (int i = 0; i < rows.length; i++) rows[i] = host.valueRow(rel, names[i], "检测中…", "", ConsoleHost.TONE_MUTED);
-        // 第 7 项：省电白名单只在 debug 变体生效（默认开、启动时自动加）；加之前记录原状态，一键还原回到原状态并关掉自动
+        // 第 7 项：省电白名单只在 debug 变体生效；[mika-route D] 不再 root 自动加，点「加入」只给去系统设置的提示
         final boolean pwOk = com.onesay.assistant.v2.jobs.PowerWhitelistHooks.variantSupported();
-        host.actionRow(rel, "加入省电白名单", pwOk ? "root：Doze 白名单 + 允许后台运行（先记录原状态）" : "只在 debug 包生效", "加入", new Runnable() {
+        host.actionRow(rel, "加入省电白名单", pwOk ? "去系统设置 › 电池优化里手动设为「不进行电池优化」" : "只在 debug 包生效", "加入", new Runnable() {
             @Override public void run() { runPower(host, true); }
         });
         host.actionRow(rel, "一键还原", "按记录的原状态撤销，并关闭自动加入", "还原", new Runnable() {

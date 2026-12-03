@@ -74,7 +74,7 @@ public class AdvProtocolFrameTest {
             if (name.equals("id")) id = "m2";
             else if (name.equals("from")) from = "pc2";
             else if (name.equals("to")) to = "ph2";
-            else if (name.equals("cmd")) x.put("cmd", "sys_exec");
+            else if (name.equals("cmd")) x.put("cmd", "flashlight"); // [mika-route E] 原 sys_exec：篡改任意字段都会坏签名，换个仍在的指令名
             else if (name.equals("argVal")) { Map<String, Object> a = args(); a.put("percent", 100L); x.put("args", a); }
             else if (name.equals("argAdd")) { Map<String, Object> a = args(); a.put("_sensitive", Boolean.TRUE); x.put("args", a); }
             else if (name.equals("bodyAdd")) x.put("extra", "1");

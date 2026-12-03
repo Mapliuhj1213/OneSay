@@ -80,10 +80,10 @@ fi
 
 echo "[3/8] javac        (Java 7/8 syntax compile)"
 if [ "$DEBUG" = "1" ]; then
-  find "$ROOT/app/src" "$OUT/gen" "$VENDOR/sherpa/java" -name "*.java"
+  find "$ROOT/app/src" "$OUT/gen" -name "*.java"
 else
   find "$ROOT/app/src" -path "$ROOT/app/src/com/onesay/assistant/v2/test" -prune -o -name "*.java" -print
-  find "$OUT/gen" "$VENDOR/sherpa/java" "$ROOT/app/src-release" -name "*.java"
+  find "$OUT/gen" "$ROOT/app/src-release" -name "*.java"
 fi | while read -r p; do W "$p"; done > "$OUT/sources.txt"
 "$JDK/javac.exe" -encoding UTF-8 -nowarn -source 1.7 -target 1.7 \
   -bootclasspath "$PLATFORMW" \
@@ -102,11 +102,6 @@ echo "[5/8] pack          (classes.dex + native libs -> apk)"
 mkdir -p "$OUT/jni/lib/arm64-v8a"
 cp "$OUT/base.apk" "$OUT/unsigned.apk"
 ( cd "$OUT" && "$JDK/jar.exe" uf unsigned.apk -C dex classes.dex )
-cp "$VENDOR/sherpa/jniLibs/arm64-v8a/libsherpa-onnx-jni.so" "$OUT/jni/lib/arm64-v8a/"
-cp "$VENDOR/sherpa/jniLibs/arm64-v8a/libonnxruntime.so" "$OUT/jni/lib/arm64-v8a/"
-( cd "$OUT" && "$JDK/jar.exe" uf unsigned.apk \
-    -C jni lib/arm64-v8a/libsherpa-onnx-jni.so \
-    -C jni lib/arm64-v8a/libonnxruntime.so )
 
 echo "[6/8] zipalign"
 "$BT/zipalign.exe" -f -p 4 "$OUTW/unsigned.apk" "$OUTW/aligned.apk"

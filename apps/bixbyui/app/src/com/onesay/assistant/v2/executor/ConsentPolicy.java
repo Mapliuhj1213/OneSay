@@ -79,10 +79,19 @@ public class ConsentPolicy {
                 JSONObject root = new JSONObject(text);
                 JSONArray arr = root.optJSONArray("always_allow");
                 if (arr == null) return;
+                int stripped = 0;
                 for (int i = 0; i < arr.length(); i++) {
                     String sign = arr.optString(i);
-                    if (sign != null && sign.length() > 0) sAlwaysAllow.add(sign);
+                    if (sign == null || sign.length() == 0) continue;
+                    // ★ P1-3：加载时清洗 —— 旧版黄卡时期 / 篡改文件里残留的红卡条目（红卡名单 / 删除类）不进内存
+                    if (isRedTierSign(sign)) {
+                        stripped++;
+                        Log.i(TAG, "consent_policy.json 剔除红卡旧条目: " + sign);
+                        continue;
+                    }
+                    sAlwaysAllow.add(sign);
                 }
+                if (stripped > 0) saveLocked();   // 清洗完写回文件，下次启动不再带毒
                 Log.i(TAG, "已加载「始终允许」清单: " + sAlwaysAllow);
             } catch (Throwable t) {
                 Log.w(TAG, "加载 consent_policy.json 失败（按空清单处理）: " + t.getMessage());
@@ -115,8 +124,10 @@ public class ConsentPolicy {
         // 「始终允许」只对可信来源生效。不可信来源（tainted）按设计是红卡、没有「始终允许」选项
         //   （见 tierOf），但旧实现在这里不看 tainted —— 用户曾对某能力点过「始终允许」后，网页/邮件内容
         //   就能借它免确认触发同一能力。现与红卡规则对齐。
-        // 红卡专属名单（不可逆）即使清单里残留「始终允许」也不放行（旧版黄卡时期可能点过）
+        // ★ P1-3：红卡（红卡名单 / 删除类接口）即使清单里残留「始终允许」也不放行
+        //   （旧版黄卡时期可能点过，或文件被篡改）—— tierOf 在这里是最后一道闸。
         if (base.decision == ToolGate.Decision.REQUIRE_CONFIRM && !tainted
+                && tierOf(cap, tainted) == TIER_YELLOW
                 && acceptsAlwaysAllow(cap)
                 && isAlwaysAllowed(cap.sign)) {
             Log.i(TAG, "已按「始终允许」放行: " + cap.sign);
@@ -188,12 +199,38 @@ public class ConsentPolicy {
     }
 
     /**
+     * ★ P1-3：只有签名时能不能判红卡 —— 供 {@link #allowAlways(String)} 与 {@link #init} 在拿不到全能力时用。
+     * 先查注册表（能拿到全能力就按 {@link #tierOf} 判，cmd 里的删除词也算）；注册表里没有的，只凭签名判
+     * （删除标记在签名里，如 file.delete / cache.clear / app.uninstall）。查不到的按不红处理（放过去，
+     * {@link #gate} 拿全能力时还会再拦一次）。
+     */
+    static boolean isRedTierSign(String sign) {
+        if (sign == null || sign.length() == 0) return false;
+        if (RED_SIGNS.contains(sign)) return true;
+        try {
+            com.onesay.assistant.v2.capability.Capability cap =
+                    com.onesay.assistant.v2.capability.CapabilityRegistry.getInstance().describe(sign);
+            if (cap != null) return tierOf(cap, false) == TIER_RED;
+        } catch (Throwable ignored) {
+        }
+        try {
+            com.onesay.assistant.v2.capability.Capability probe =
+                    new com.onesay.assistant.v2.capability.Capability.Builder(sign, "").build();
+            return com.onesay.assistant.v2.capability.InterfaceKind.of(probe)
+                    == com.onesay.assistant.v2.capability.InterfaceKind.Kind.DELETE;
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    /**
      * 这个能力能不能被「始终允许」放行（也决定确认卡上显不显示「始终允许」）：
      * 红卡名单、通信类（电话 / 短信）、对外发送（PUBLIC_COMMS，发邮件等）、远程 MCP 工具都不行。
      */
     public static boolean acceptsAlwaysAllow(Capability cap) {
         if (cap == null || cap.sign == null) return false;
         if (RED_SIGNS.contains(cap.sign)) return false;
+        if (tierOf(cap, false) == TIER_RED) return false;   // ★ P1-3：红卡（删除类接口等）不接受「始终允许」
         if (ToolGate.oddSign(cap.sign).length() > 0) return false; // 名字写法可疑的工具：每次都问，不能记住
         if (CommsRisk.isComms(cap.sign)) return false;
         if (cap.sideEffect == com.onesay.assistant.v2.capability.SideEffect.PUBLIC_COMMS) return false;   // [conn] 对外发送每次都要确认
@@ -230,6 +267,11 @@ public class ConsentPolicy {
         // 通信类（打电话 / 发短信）永远逐次确认，不接受「始终允许」（卡片上也不显示该键）
         if (CommsRisk.isComms(sign)) {
             Log.i(TAG, "通信类不接受「始终允许」: " + sign);
+            return;
+        }
+        // ★ P1-3：红卡（红卡名单 / 删除类）不接受「始终允许」（只有签名时按注册表 + 签名标记判，见 isRedTierSign）
+        if (isRedTierSign(sign)) {
+            Log.i(TAG, "红卡不接受「始终允许」: " + sign);
             return;
         }
         synchronized (LOCK) {

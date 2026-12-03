@@ -20,7 +20,7 @@ public final class PermSetup {
     private PermSetup() {}
 
     public static final String OVERLAY = "overlay", MIC = "mic", EXEC = "exec", LLM_KEY = "llm_key", ASR_KEY = "asr_key", APP_LIST = "app_list",
-            A11Y = "a11y", NOTIF = "notif", CLIPBOARD = "clipboard", ASSISTANT = "assistant", BATTERY = "battery", CLOUD_TTS = "cloud_tts";
+            A11Y = "a11y", NOTIF = "notif", CLIPBOARD = "clipboard", BATTERY = "battery", CLOUD_TTS = "cloud_tts";
 
     /** 执行通道的子状态 → 一键配置要做的事。 */
     public static final String DO_NONE = "none", DO_SHIZUKU_ENABLE = "shizuku_enable", DO_SHIZUKU_GRANT = "shizuku_grant",
@@ -101,13 +101,12 @@ public final class PermSetup {
     }
 
     /**
-     * 执行通道：root 守护或 Shizuku 任一就绪即绿；Shizuku 已装但没在跑 / 没授权 / 插件没开 = 黄；两样都没有 = 红。
-     * 「Root 未就绪」这类字样不再出现：没 root 不是问题，没有<b>任何</b>执行通道才是。
+     * 执行通道：[mika-route F] 只有 Shizuku 一档（root 守护已删）：Shizuku 就绪即绿；已装但没在跑 / 没授权 / 插件没开 = 黄；
+     * 没装 = 开源版黄（待配置）、个人版红。没有<b>任何</b>执行通道才是问题。
      */
     public static Item exec(ConsoleStatus.Snapshot s) {
         String t = "执行通道";
         boolean running = Boolean.TRUE.equals(s.shizukuRunning), granted = Boolean.TRUE.equals(s.shizukuGranted);
-        if (Boolean.TRUE.equals(s.rootOk)) return ok(EXEC, 3, t, "root 守护在线");
         if ((running && granted && s.shizukuEnabled) || Boolean.TRUE.equals(s.shizukuOk)) return ok(EXEC, 3, t, "Shizuku 就绪（只跑白名单命令）");
         if (running && granted) {
             return new Item(EXEC, 3, t, true, ConsoleStatus.Level.WARN, "Shizuku 已授权，但「Shizuku 特权」没打开", "打开", "执行通道待启用",
@@ -121,10 +120,11 @@ public final class PermSetup {
             return new Item(EXEC, 3, t, true, ConsoleStatus.Level.WARN, "Shizuku 已安装，服务没在运行", "启动 Shizuku", "Shizuku 未运行",
                     DO_SHIZUKU_START, false);
         }
-        if (s.rootOk == null) return pending(EXEC, 3, t, "怎么开", s.done);
-        // ★ design-1118 开源版：root 是可选的（ConsoleStatus.ROOT_OPTIONAL）—— 两样都没有只是「待配置」（黄），不让首页变红
+        // [mika-route F] root 档已删：只有探测还没结束时才 pending，否则落到下面的「没有 Shizuku」项
+        if (!s.done) return pending(EXEC, 3, t, "怎么开", s.done);
+        // ★ design-1118 开源版：特权通道是可选的（ConsoleStatus.ROOT_OPTIONAL）—— 没有只是「待配置」（黄），不让首页变红
         return new Item(EXEC, 3, t, true, ConsoleStatus.ROOT_OPTIONAL ? ConsoleStatus.Level.WARN : ConsoleStatus.Level.BAD,
-                "没有 root，也没装 Shizuku：开关蓝牙 / Wi-Fi、识屏截图这类用不了", "装 Shizuku",
+                "没装 Shizuku：开关蓝牙 / Wi-Fi、识屏截图这类用不了", "装 Shizuku",
                 ConsoleStatus.ROOT_OPTIONAL ? "执行通道待配置" : "执行通道未就绪", DO_SHIZUKU_INSTALL, false);
     }
 
@@ -173,10 +173,6 @@ public final class PermSetup {
         return opt(CLIPBOARD, 9, "后台读剪贴板", s.clipboardAllowed, "已允许：电脑联动能同步剪贴板", "没开（需要 Shizuku 授予）", "授予");
     }
 
-    public static Item assistant(ConsoleStatus.Snapshot s) {
-        return opt(ASSISTANT, 10, "默认数字助理", s.defaultAssistant, "已设为默认：长按电源 / 手势能唤起", "没设：只能用唤醒词 / 悬浮入口", "去设置");
-    }
-
     public static Item battery(ConsoleStatus.Snapshot s) {
         return opt(BATTERY, 11, "电池优化白名单", s.batteryWhitelisted, "已加入：熄屏久了定时任务也准时", "没加入：熄屏久了定时任务可能晚", "加入");
     }
@@ -201,7 +197,6 @@ public final class PermSetup {
         if (s.a11yAvailable) l.add(a11y(s));
         l.add(notif(s));
         l.add(clipboard(s));
-        l.add(assistant(s));
         l.add(battery(s));
         l.add(cloudTts(s));
         return l;

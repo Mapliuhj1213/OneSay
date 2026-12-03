@@ -10,7 +10,6 @@ import com.onesay.assistant.v2.s2.InMemoryMemoryStore;
 
 import com.onesay.assistant.v2.s2.MemoryEntry;
 import com.onesay.assistant.v2.vision.screenref.EntityExtractor;
-import com.onesay.assistant.v2.wake.KeyTrigger;
 
 import org.junit.Test;
 
@@ -37,30 +36,6 @@ public class QuickNoteTest {
         File f = new File(rel);
         if (!f.exists()) f = new File("../" + rel);
         return new String(Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8);
-    }
-
-    // ---------------------------------------------------------------- KeyTrigger（守护 trigger 内容）
-
-    @Test public void keyTriggerParse() {
-        assertEquals(KeyTrigger.Kind.PRESS, KeyTrigger.parse("1791600000").kind);      // v5/v6：秒数
-        assertEquals(KeyTrigger.Kind.PRESS, KeyTrigger.parse("").kind);
-        assertEquals(KeyTrigger.Kind.PRESS, KeyTrigger.parse(null).kind);
-        assertEquals(KeyTrigger.Kind.PRESS, KeyTrigger.parse("garbage x").kind);
-        KeyTrigger p = KeyTrigger.parse("press 7 123456\n");
-        assertEquals(KeyTrigger.Kind.PRESS, p.kind);
-        assertEquals(7, p.seq);
-        KeyTrigger l = KeyTrigger.parse("long 7 812");
-        assertEquals(KeyTrigger.Kind.LONG, l.kind);
-        assertEquals(7, l.seq);
-        assertEquals(812L, l.ms);
-        assertEquals(KeyTrigger.Kind.LONG, KeyTrigger.parse("long").kind);
-        assertEquals(KeyTrigger.Kind.LONG, KeyTrigger.parse("long x y").kind);   // 坏数字不抛
-    }
-
-    @Test public void keyTriggerDebounce() {
-        assertTrue("短按 800 ms 内去抖", KeyTrigger.debounced(KeyTrigger.Kind.PRESS, 1500, 1000));
-        assertFalse(KeyTrigger.debounced(KeyTrigger.Kind.PRESS, 1900, 1000));
-        assertFalse("长按约 800 ms 后到达，不能被去抖吃掉", KeyTrigger.debounced(KeyTrigger.Kind.LONG, 1500, 1000));
     }
 
     // ---------------------------------------------------------------- 语音句式
@@ -173,10 +148,6 @@ public class QuickNoteTest {
     // ---------------------------------------------------------------- 接线（源码）
 
     @Test public void wiring() throws Exception {
-        String w = src("app/src/com/onesay/assistant/v2/wake/WakeService.java");
-        assertTrue(w.contains("KeyTrigger.parse(readSmall(triggerFile))"));
-        assertTrue("长按先撤销唤醒窗", w.indexOf("cancelCaptureFromUi();", w.indexOf("private void onLongGesture(boolean silent)")) > 0);
-        assertTrue(w.contains("syncGestureFlag(this)"));
         String a = src("app/src/com/onesay/assistant/WebViewUiActivity.java");
         assertTrue("冷启动 -e gesture long 不唤醒", a.indexOf("\"long\".equals(intent.getStringExtra(\"gesture\"))") < a.indexOf("WakeService.requestWake(WakeService.SRC_KEY_ACTIVITY"));
         String d = src("app/src/com/onesay/assistant/v2/test/PluginDebugDrivers.java");
@@ -236,12 +207,9 @@ public class QuickNoteTest {
         int cap = hooks.indexOf("ScreenContextCapture.captureSync(app)");
         assertTrue("锁屏判断在读屏之前", kg > 0 && cap > kg);
         assertTrue("灵动岛回执", hooks.contains("island(\"quicknote\")"));
+        // [mika-route C] onLongGesture / dispatchKeyGesture / syncGestureFlag 已随按键文件监听删除；长按走 KeyWake（无障碍按键过滤）→ requestWake。
         String ws = src("app/src/com/onesay/assistant/v2/wake/WakeService.java");
-        int a = ws.indexOf("private void onLongGesture(boolean silent");   // BUG-A1 起多一个 seq 参数
-        String body = ws.substring(a, ws.indexOf("dispatchKeyGesture(getApplicationContext(), \"long\"", a));
-        assertTrue("长按撤掉按下时挂的到期回调（否则 12 s 后「没听清」）", body.contains("removeCallbacks(mWindowExpiredRunnable)"));
-        assertTrue(body.contains("mGotCommand = true"));
-        String plugin = src("app/src/com/onesay/assistant/v2/kernel/plugins/QuickNotePlugin.java");
-        assertTrue("控制台开关改完同步手势标记", plugin.contains("WakeService.syncGestureFlag(act)"));
+        assertFalse("按键文件监听已删", ws.contains("onLongGesture"));
+        assertFalse("手势分发已删", ws.contains("dispatchKeyGesture"));
     }
 }

@@ -25,8 +25,10 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * [link-v2 · 执行级别] 电脑 ⇄ 手机远程指令的「执行级别 + 信任检查 + 工作区沙箱」，纯 Java（Java 7 语法），手机端与电脑端用同一份
- * （电脑端是 {@code com.onesay.desktop.LinkPolicy}，只有 package 行不同）。
+ * [link-v2 · 执行级别] 电脑 ⇄ 手机远程指令的「执行级别 + 信任检查 + 工作区沙箱」，纯 Java（Java 7 语法）。
+ * [mika-route E] 注意：手机端与电脑端早已分叉，不再是同一份（电脑端 {@code com.onesay.desktop.LinkPolicy} 2307 行，
+ * 手机端本文件 2071 行：手机侧删了 sys_exec / script_run 执行档、网络 / 安全设置改 UNKNOWN）。两端改红线规则时要分别核对，
+ * 不要以为改一处就同步了。
  *
  * <p>三档级别仿照 Codex CLI 的审批模式（read-only / auto / full-access）与 workspace-write 沙箱的思路，代码自己写的：
  * <ul>
@@ -617,8 +619,6 @@ public final class LinkPolicy {
         if ("clipboard_set".equals(cmd)) return Cat.CLIPBOARD_WRITE;
         if ("file_write".equals(cmd)) return Cat.WORKSPACE_WRITE;
         if ("uninstall_app".equals(cmd)) return Cat.UNINSTALL_APP;
-        if ("script_run".equals(cmd)) return Cat.RUN_WS_SCRIPT;
-        if ("sys_exec".equals(cmd)) return Cat.SHELL_EXEC;
         if ("operate".equals(cmd)) return Cat.APP_OPERATE; // [phone-tools-1118] 交给手机自己的规划执行；危险的那一下由手机执行链弹卡
         if (in(cmd, "shortcut_list", "operate_status")) return Cat.QUERY;                // [overnight-1119]
         if ("file_put".equals(cmd)) return Cat.WORKSPACE_WRITE;                           // 只往自己的「下载 / OneSay」放新文件，不覆盖、不打开
@@ -700,12 +700,13 @@ public final class LinkPolicy {
                 "allow", "allow_once", "allow_always", "voice_confirm", "voice_approve", "voice_allow", "voice_approval", "always_allow");
     }
 
-    /** 手机 setting_set 的 name：哪些算简单设置、哪些算网络 / 安全。 */
+    /** 手机 setting_set 的 name：哪些算简单设置、哪些算给自己授权；网络 / 安全名已不再认（UNKNOWN）。 */
     public static Cat phoneSettingCat(String name) {
         String n = name == null ? "" : name.trim().toLowerCase(Locale.ROOT);
         if (in(n, "brightness", "volume", "dnd", "screen_timeout", "wifi", "bluetooth", "ringer")) return Cat.SIMPLE_SETTING;
-        if (in(n, "airplane", "mobile_data", "hotspot", "location", "private_dns", "proxy", "nfc", "adb", "unknown_sources", "lock_screen"))
-            return Cat.NET_SEC_SETTING;
+        // [mika-route E] 网络 / 安全设置（airplane、mobile_data、hotspot、location、private_dns、proxy、nfc、adb、
+        // unknown_sources、lock_screen）原来走特权通道，Mika 路线没有特权通道：不再认成 NET_SEC_SETTING，落到下面的 UNKNOWN，
+        // PcRxPolicy.check() 直接拒「手机不支持改」。
         if (in(n, "accessibility", "notification_listener", "device_admin", "permission", "appops", "shizuku")) return Cat.SELF_GRANT;
         return Cat.UNKNOWN;
     }

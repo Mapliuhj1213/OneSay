@@ -80,7 +80,7 @@ public final class MinedCapabilities {
         put("privacy_settings", "隐私");
         put("privacy_reset_settings", "隐私重置");
         put("accessibility_settings", "无障碍");
-        put("device_info_settings", "关于手机", "设备信息");
+        put("device_info_settings", "关于手机", "我的手机", "设备信息");   // ★ exec-chain P5：三星叫「我的手机」
         put("date_time_settings", "日期和时间", "时间和日期", "时间日期");
         put("language_and_input_settings", "语言和输入法", "语言输入");
         put("locale_picker", "语言", "语言设置");

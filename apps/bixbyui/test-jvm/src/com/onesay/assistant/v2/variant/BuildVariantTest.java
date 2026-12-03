@@ -210,15 +210,10 @@ public class BuildVariantTest {
         assertTrue(sh.contains("s#com\\.onesay\\.assistant\\.action\\.SUMMON#com.onesay.assistant.debug.action.SUMMON#g"));
     }
 
-    /** 守护：默认 release 常量与 v8.3 一字不差；debug 冷启动目标写全类名。 */
-    @Test public void keyDaemonDefaultsToRelease() {
-        // [ci-1114] hijack_daemon.v9 / exec_daemon.v2 已从开源版删除；同一意图（守护默认指向 release 包，debug 需显式开关）改查现存的
-        //   key_daemon.sh 与 exec_daemon.v4.sh
-        String kd = src("tools/kdaemon/key_daemon.sh");
-        assertTrue(kd.contains("PKG=${KD_PKG:-com.onesay.assistant}\n"));
-        String ex = src("tools/kdaemon/exec_daemon.v4.sh");
-        assertTrue(ex.contains("DIR=/data/user/0/com.onesay.assistant/files\n"));
-        assertTrue(ex.contains("DBG_FLAG=/data/adb/bixbyui_debug_exec"));
-        assertTrue(ex.contains("PKG_REL=${BIXBY_EXEC_PKG_REL:-com.onesay.assistant}\n"));
+    /** [mika-route A] root 按键/执行守护脚本已整目录删除：无守护可默认指向 release 包。 */
+    @Test public void keyDaemonRemovedOnMikaRoute() {
+        assertFalse("tools/kdaemon 已删（Mika 路线不用 root 守护）", new File("tools/kdaemon").exists());
+        assertFalse(new File("tools/kdaemon/key_daemon.sh").exists());
+        assertFalse(new File("tools/kdaemon/exec_daemon.v4.sh").exists());
     }
 }

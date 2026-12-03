@@ -100,14 +100,13 @@ public class BriefStateTest {
         assertNotNull(BriefState.verifySource(null, UID, null, NOW));
     }
 
-    @Test public void verifyCommandIsConstantAndReadOnly() {
-        assertEquals("stat -c %u /data/data/com.onesay.clock/files/state.json && cat /data/data/com.onesay.clock/files/state.json",
-                BriefState.VERIFY_CMD);
-        assertFalse(BriefState.VERIFY_CMD.contains("{"));
-        // 接收端只用常量命令，不把广播内容拼进 shell
+    @Test public void verifyCommandGoneReceiverUsesLinkOnly() {
+        // [mika-route D] VERIFY_CMD（stat + cat state.json 的 root 命令）已删：接收端只经伴侣连接对账，不再发 shell
         String r = KernelWiring.src("app/src/com/onesay/assistant/v2/brief/BriefStateReceiver.java");
-        assertTrue(r.contains("execute(BriefState.VERIFY_CMD)"));
-        assertEquals("只有一处 shell 调用", 1, r.split("\\.execute\\(").length - 1);
+        assertFalse(r.contains("VERIFY_CMD"));
+        assertFalse(r.contains("ShellExecutor"));
+        assertFalse("接收端不再有 shell 调用", r.contains(".execute("));
+        assertTrue(r.contains("briefStateViaLink(app)"));
     }
 
     // ---------------------------------------------------------------- 上岛计划

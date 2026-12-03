@@ -5,7 +5,6 @@ import com.onesay.assistant.v2.shortcut.ShortcutActions;
 import com.onesay.plugin.api.exec.ExecBackend;
 import com.onesay.plugin.api.exec.ExecBackends;
 import com.onesay.plugin.api.exec.ExecResult;
-import com.onesay.plugin.exec.root.RootExecBackend;
 import com.onesay.plugin.exec.shizuku.ShizukuExecBackend;
 
 import org.junit.After;
@@ -71,43 +70,17 @@ public class ExecBackendsTest {
         assertTrue(ExecBackends.unavailableReason().contains("Shizuku"));
     }
 
-    @Test public void suBackendProbeNeedsUid0() {
-        final String[] out = {"2000\n"};
-        RootExecBackend su = RootExecBackend.su(new RootExecBackend.SuRunner() {
-            @Override public ExecResult run(String c, long ms) { return new ExecResult(0, out[0], false, false); }
-        });
-        assertEquals("root_su", su.id());
-        assertEquals(ExecBackend.Tri.UNKNOWN, su.available());
-        assertEquals(ExecBackend.Tri.NO, su.probe());
-        out[0] = "0\n";
-        assertEquals(ExecBackend.Tri.YES, su.probe());
-    }
-
-    @Test public void daemonBackendFollowsChannel() {
-        final ExecBackend.Tri[] on = {ExecBackend.Tri.NO};
-        RootExecBackend d = RootExecBackend.daemon(new RootExecBackend.Channel() {
-            @Override public ExecResult run(String c, long ms) { return new ExecResult(0, c, false, false); }
-            @Override public ExecBackend.Tri online() { return on[0]; }
-        });
-        assertEquals("root", d.id());
-        assertEquals(ExecBackend.Tri.NO, d.available());
-        on[0] = ExecBackend.Tri.YES;
-        assertEquals(ExecBackend.Tri.YES, d.available());
-        assertEquals("settings get global x", d.run("settings get global x", 1000).output);
-    }
-
     @Test public void pluginApiHasNoAndroidOrAppDependency() throws Exception {
         java.io.File root = new java.io.File(System.getProperty("bixby.root", "."), "../../libs");
         int n = 0;
         for (String rel : new String[]{"plugin-api/src/com/onesay/plugin/api/exec/ExecBackend.java",
                 "plugin-api/src/com/onesay/plugin/api/exec/ExecBackends.java", "plugin-api/src/com/onesay/plugin/api/exec/ExecResult.java",
-                "plugins/exec-root/src/com/onesay/plugin/exec/root/RootExecBackend.java",
                 "plugins/exec-shizuku/src/com/onesay/plugin/exec/shizuku/ShizukuExecBackend.java"}) {
             String s = new String(java.nio.file.Files.readAllBytes(new java.io.File(root, rel).toPath()), "UTF-8");
             assertFalse(rel, s.contains("import android."));
             assertFalse(rel, s.contains("com.onesay.assistant"));
             n++;
         }
-        assertEquals(5, n);
+        assertEquals(4, n);   // [mika-route D] exec-root 已删，只剩 4 个文件
     }
 }

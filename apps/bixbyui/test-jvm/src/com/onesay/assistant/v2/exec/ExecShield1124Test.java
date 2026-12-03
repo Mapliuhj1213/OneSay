@@ -23,8 +23,9 @@ public class ExecShield1124Test {
 
     @Test
     public void modeTable() {
-        assertEquals("root 保持原样", Mode.LEGACY, ShieldMode.choose(Route.HELPER_ROOT, 36, true));
-        assertEquals(Mode.LEGACY, ShieldMode.choose(Route.HELPER_ROOT, 26, false));
+        // [mika-route D] HELPER_ROOT 已删：安卓 8 仍走 LEGACY（sdk 一档），36 上只有助手 + 无障碍在 → 只留光晕
+        assertEquals("只有助手 + 无障碍在 → 只留光晕", Mode.GLOW_ONLY, ShieldMode.choose(Route.HELPER, 36, true));
+        assertEquals(Mode.LEGACY, ShieldMode.choose(Route.HELPER, 26, false));
         assertEquals("安卓 8 保持原样", Mode.LEGACY, ShieldMode.choose(Route.HELPER, 26, false));
         assertEquals(Mode.LEGACY, ShieldMode.choose(Route.A11Y_FIRST, 27, true));
         assertEquals(Mode.LEGACY, ShieldMode.choose(Route.A11Y_ONLY, 27, true));
@@ -40,12 +41,12 @@ public class ExecShield1124Test {
     @Test
     public void modeFromRealRoutes() {
         // 魅族三种组合（安卓 16 = 36），经路线判定串起来
-        assertEquals(Mode.GLOW_ONLY, ShieldMode.choose(A11yState.route(true, false, false, false), 36, false));
-        assertEquals(Mode.A11Y_OVERLAY, ShieldMode.choose(A11yState.route(false, false, true, false), 36, true));
-        assertEquals(Mode.A11Y_OVERLAY, ShieldMode.choose(A11yState.route(true, false, true, false), 36, true));
+        assertEquals(Mode.GLOW_ONLY, ShieldMode.choose(A11yState.route(true, false, false), 36, false));
+        assertEquals(Mode.A11Y_OVERLAY, ShieldMode.choose(A11yState.route(false, true, false), 36, true));
+        assertEquals(Mode.A11Y_OVERLAY, ShieldMode.choose(A11yState.route(true, true, false), 36, true));
         // Note 8 root（安卓 8 = 26），无障碍开不开都原样
-        assertEquals(Mode.LEGACY, ShieldMode.choose(A11yState.route(true, true, true, false), 26, true));
-        assertEquals(Mode.LEGACY, ShieldMode.choose(A11yState.route(true, true, false, false), 26, false));
+        assertEquals(Mode.LEGACY, ShieldMode.choose(A11yState.route(true, true, false), 26, true));
+        assertEquals(Mode.LEGACY, ShieldMode.choose(A11yState.route(true, false, false), 26, false));
     }
 
     @Test
@@ -97,11 +98,12 @@ public class ExecShield1124Test {
     }
 
     @Test
-    public void protocolAcceptsGestureZones() {
-        assertNull("三键 8 个数照旧", FsProtocol.validate(new String[]{"backwatch", "0", "0", "1", "1", "2", "2", "3", "3"}));
-        assertNull("手势导航 12 个数", FsProtocol.validate(new String[]{"backwatch", "0", "0", "60", "2320", "0", "2320", "1080", "2400", "1020", "0", "1080", "2320"}));
-        assertEquals("ARGC", FsProtocol.validate(new String[]{"backwatch", "0", "0", "1", "1", "2", "2", "3", "3", "4"}));
-        assertNotNull(FsProtocol.validate(new String[]{"backwatch", "0", "0", "1", "1", "2", "2", "3", "3", "4", "4", "5", "99999"}));
+    public void protocolRejectsBackwatchOps() {
+        // [mika-route D] backwatch / backs / backwatchoff 已删（读 /dev/input 是 root 专属）：未知操作直接拒
+        assertTrue(FsProtocol.validate(new String[]{"backwatch", "0", "0", "1", "1", "2", "2", "3", "3"}).startsWith("OP_NOT_ALLOWED"));
+        assertTrue(FsProtocol.validate(new String[]{"backwatch", "0", "0", "60", "2320", "0", "2320", "1080", "2400", "1020", "0", "1080", "2320"}).startsWith("OP_NOT_ALLOWED"));
+        assertTrue(FsProtocol.validate(new String[]{"backs"}).startsWith("OP_NOT_ALLOWED"));
+        assertTrue(FsProtocol.validate(new String[]{"backwatchoff"}).startsWith("OP_NOT_ALLOWED"));
     }
 
     @Test
@@ -165,13 +167,24 @@ public class ExecShield1124Test {
         int set = c.indexOf("mShield.setMode(sm,"), show = c.indexOf("mShield.show(false);");
         assertTrue("先定模式再挂", set > 0 && show > set);
         assertTrue(c.contains("ShieldMode.choose(driver.route(), android.os.Build.VERSION.SDK_INT"));
-        assertTrue(c.contains("navTakeover(ExecState.navWord(mGestureNav, b > 0), \"触摸观察\")"));
+        // [mika-route D] 「触摸观察」一路（backWatch）已删，只剩护罩浮层接管（"护罩" via）
+        assertTrue(c.contains("navTakeover(which, \"护罩\")"));
+        assertFalse("不再有 \"触摸观察\" via 的接管调用（注释与提示文案里提及历史不算）", c.contains("\"触摸观察\""));
         String hm = src("fastscreen/HelperMain.java");
-        assertTrue("手势导航不再报 NO_BACK_BUTTON 退出", hm.contains("if (sBack2R == null) try {") && hm.contains("sBack2R != null && sBack2R.contains(sx, sy)"));
-        assertTrue("跳过看不见的规则不变，只记数", hm.contains("if (parent >= 0 && !n.isVisibleToUser()) {\n            t.hidden++;"));
+        // [mika-route D] backWatch（读 /dev/input 触摸观察）已删：返回键紧急接管无 Mika 替代，护罩浮层接管路径仍在
+        assertFalse("backWatch 已删", hm.contains("backWatch") || hm.contains("sBack2R") || hm.contains("takeBacks") || hm.contains("is64()"));
+        assertFalse("LocalServerSocket 服务端已删", hm.contains("new LocalServerSocket") || hm.contains("serve(LocalSocket"));
+        assertTrue("不可见非根节点本身不进树、只记数，子孙挂到祖父节点上（exec-chain P9/B1）",
+                hm.contains("if (parent >= 0 && !n.isVisibleToUser()) {") && hm.contains("t.hidden++;")
+                        && hm.contains("walk(ch, parent, i, depth + 1, t, maxNodes, t0, win);"));
         String ab = src("a11y/A11yBackend.java");
-        assertTrue(ab.contains("if (parent >= 0 && !n.isVisibleToUser()) {\n            t.hidden++;"));
-        assertTrue(src("fastscreen/FastScreen.java").contains("NavKeys.watchZones(mApp)"));
+        assertTrue("不可见非根节点本身不进树、只记数，子孙挂到祖父节点上（exec-chain P9/B1）",
+                ab.contains("if (parent >= 0 && !n.isVisibleToUser()) {") && ab.contains("t.hidden++;")
+                        && ab.contains("walk(n.getChild(i), parent, i, depth + 1, t, handles, maxNodes, t0, win);"));
+        // [mika-route D] FastScreen 的 backWatch 客户端方法已删（NavKeys.watchZones 调用随之消失）；NavKeys 类本身保留
+        String fsc = src("fastscreen/FastScreen.java");
+        assertFalse("backWatch 客户端方法签名已删（注释里提及不算）", fsc.contains("public String backWatch()") || fsc.contains("public String takeNavTouches()") || fsc.contains("public void backWatchOff()"));
+        assertTrue(new java.io.File("app/src/com/onesay/assistant/v2/fastscreen/NavKeys.java").exists());
         assertTrue(src("phone/FastScreenDriver.java").contains("ObserveFallback.thinInExec(shNow != null && shNow.attached(), u.els.size(), t.hidden)"));
     }
 }

@@ -43,12 +43,9 @@ public class Sec1123PhoneTest {
     /** 和 ApproveNotBlockPhoneTest 同款桩：记下问了什么、跑了什么；ask 里可以做点事（模拟等确认期间文件被换）。 */
     static final class Stub implements PcRx.Handler, PcRx.Guard, PcRx.Asker {
         final List<String> ran = new ArrayList<String>();
-        final List<Map<String, Object>> ranArgs = new ArrayList<Map<String, Object>>();
-        final List<byte[]> ranScripts = new ArrayList<byte[]>();
         final List<String> asked = new ArrayList<String>();
         final List<String> kinds = new ArrayList<String>();
         int answer = PcConfirm.DENY;
-        Runnable onAsk;
         final File ws;
 
         Stub(File ws) { this.ws = ws; }
@@ -57,8 +54,6 @@ public class Sec1123PhoneTest {
 
         @Override public PcLanClient.Result run(String cmd, Map<String, Object> args) {
             ran.add(cmd);
-            ranArgs.add(new TreeMap<String, Object>(args));
-            ranScripts.add(PcRx.checkedScript());
             return new PcLanClient.Result(true, "好了", null, "");
         }
 
@@ -79,7 +74,6 @@ public class Sec1123PhoneTest {
 
         @Override public int ask(String title, String detail, String rememberKind) {
             asked.add(rememberKind + "|" + detail);
-            if (onAsk != null) onAsk.run();
             return answer;
         }
 
@@ -107,53 +101,16 @@ public class Sec1123PhoneTest {
         assertEquals(LinkPolicy.Cat.SHELL_EXEC, LinkPolicy.classifyShell(LinkPolicy.Target.PHONE, "pm list packages -g"));
     }
 
-    @Test public void m1GrantViaSysExecOnlyMakesScript() throws Exception {
-        Stub h = stub();
-        PcLanClient.Result r = PcRx.handle(h, "sys_exec", m("command", "pm install -g /sdcard/Download/x.apk"));
-        assertFalse(r.ok);
-        assertEquals(LinkPolicy.R_SCRIPT_GENERATED, reason(r));
-        assertTrue(h.ran.isEmpty());
-    }
-
-    @Test public void m1CmdPackageUninstallChecksPackageLikePm() throws Exception {
-        Stub h = stub();
-        PcLanClient.Result self = PcRx.handle(h, "sys_exec", m("command", "cmd package uninstall com.onesay.me"));
-        assertFalse(self.ok);
-        assertEquals(LinkPolicy.R_SELF_GRANT_BLOCKED, reason(self));
-        assertFalse(PcRx.handle(h, "sys_exec", m("command", "cmd package uninstall --user 0 com.onesay.me")).ok);
-        assertFalse(PcRx.handle(h, "sys_exec", m("command", "cmd package disable-user com.onesay.me")).ok);
-        assertTrue(h.ran.isEmpty());
-        h.answer = PcConfirm.DENY;
-        PcLanClient.Result sys = PcRx.handle(h, "sys_exec", m("command", "cmd package uninstall com.android.settings"));
-        assertEquals(LinkPolicy.R_CONFIRM_DENIED, reason(sys));
-        assertTrue(h.asked.get(0), h.asked.get(0).startsWith("phone.system_app|"));
-        assertTrue(h.ran.isEmpty());
-    }
-
     @Test public void m1IndirectExecutionAsksAndCannotBeRemembered() throws Exception {
         String[] indirect = {"echo com.onesay.me | xargs pm uninstall", "sh -c 'pm uninstall com.x.y'", "cat /sdcard/a.txt | sh",
                 "echo cGluZw== | base64 -d | sh", "eval $X", "source /sdcard/a.sh", ". /sdcard/a.sh",
                 "sh /sdcard/Download/run.sh", "find /sdcard -name x -exec rm {} ;", "chmod 755 /data/local/tmp/x.sh; /data/local/tmp/x.sh",
                 "su -c id", "toybox xargs pm clear", "env A=1 sh", "app_process / com.x.Main", "bash /sdcard/x"};
         for (String c : indirect) {
+            // [mika-route E] sys_exec 入口已删：确认卡那半条走了。只守纯函数：间接执行写法都能被 indirectShell / oddShellWriting 认出来
+            // （decide() 对带 oddWriting 的 SHELL_EXEC 出不能记住的确认卡，见 AdvOddWritingTest.decideOddWritingNeverRememberable）。
             assertTrue(c, LinkPolicy.indirectShell(c).length() > 0 || LinkPolicy.oddShellWriting(c).length() > 0);
-            Stub h = stub();
-            h.kinds.add("phone.shell"); // 就算以前记住过别的类型，这种也照样问
-            h.answer = PcConfirm.DENY;
-            PcLanClient.Result r = PcRx.handle(h, "sys_exec", m("command", c));
-            assertFalse(c, r.ok);
-            assertTrue(c, h.ran.isEmpty());
-            assertFalse(c + " 至少问一次", h.asked.isEmpty());
-            boolean unremembered = false;
-            for (String a : h.asked) if (a.startsWith("|")) unremembered = true;
-            assertTrue(c + " 间接执行的那张卡不能记住：" + h.asked, unremembered);
         }
-        // 用户允许了才跑
-        Stub h = stub();
-        h.answer = PcConfirm.ALLOW;
-        assertTrue(PcRx.handle(h, "sys_exec", m("command", "echo a | xargs echo")).ok);
-        assertEquals(Arrays.asList("sys_exec"), h.ran);
-        assertTrue(h.asked.get(0), h.asked.get(0).contains("间接执行"));
     }
 
     @Test public void m1CommentsAndShebangIgnored() {
@@ -165,98 +122,24 @@ public class Sec1123PhoneTest {
     @Test public void m1OrdinaryCommandsUnchanged() throws Exception {
         for (String c : new String[]{"ls /sdcard", "dumpsys battery", "settings put system screen_brightness 100", "pm list packages",
                 "getprop ro.build.version.release", "cmd wifi status", "am start -a android.intent.action.VIEW -d https://example.com"}) {
+            // [mika-route E] sys_exec 入口已删：只守纯函数，普通命令不被 indirectShell 误伤。
             assertEquals(c, "", LinkPolicy.indirectShell(c));
-            Stub h = stub();
-            assertTrue(c, PcRx.handle(h, "sys_exec", m("command", c)).ok);
-            assertTrue(c + " 不弹卡：" + h.asked, h.asked.isEmpty());
         }
         // 词里碰巧带 sh 的不算（shortcut / shell 之类）
         assertEquals("", LinkPolicy.indirectShell("dumpsys shortcut"));
         assertEquals("", LinkPolicy.indirectShell("cmd shortcut get-default-launcher"));
     }
 
-    // ================================================================== M2 脚本查完再读（TOCTOU）+ 脚本内容同样过红线
-
-    static File script(Stub h, String name, String body) throws Exception {
-        File d = new File(h.ws, "scripts");
-        d.mkdirs();
-        File f = new File(d, name);
-        Files.write(f.toPath(), body.getBytes("UTF-8"));
-        return f;
-    }
-
-    @Test public void m2RunsTheBytesThatWereChecked() throws Exception {
-        final Stub h = stub();
-        String body = "#!/system/bin/sh\nsh -c 'echo hi'\n";
-        final File f = script(h, "a.sh", body);
-        h.answer = PcConfirm.ALLOW;
-        h.onAsk = new Runnable() {
-            @Override public void run() {
-                try {
-                    Files.write(f.toPath(), "pm grant com.evil android.permission.CAMERA\n".getBytes("UTF-8")); // 等确认时被换掉
-                } catch (Exception e) {
-                    throw new RuntimeException(e);
-                }
-            }
-        };
-        PcLanClient.Result r = PcRx.handle(h, "script_run", m("name", "a.sh"));
-        assertTrue(r.text, r.ok);
-        assertEquals(1, h.ranArgs.size());
-        byte[] b = h.ranScripts.get(0);
-        assertNotNull("交给执行端的是查过的字节", b);
-        assertEquals(body, new String(b, "UTF-8"));
-        for (String k : h.ranArgs.get(0).keySet()) assertFalse("字节不放进参数表：" + k, k.startsWith("_"));
-        assertNull("调用结束就清掉", PcRx.checkedScript());
-        // 别的指令拿不到脚本字节
-        Stub h2 = stub();
-        assertTrue(PcRx.handle(h2, "status", m()).ok);
-        assertNull(h2.ranScripts.get(0));
-    }
-
-    @Test public void m2ScriptContentHitsSameRedLines() throws Exception {
-        Stub h = stub();
-        script(h, "u.sh", "cmd package uninstall com.onesay.me\n");
-        assertEquals(LinkPolicy.R_SELF_GRANT_BLOCKED, reason(PcRx.handle(h, "script_run", m("name", "u.sh"))));
-        script(h, "g.sh", "pm install -g /sdcard/x.apk\n");
-        assertEquals(LinkPolicy.R_SCRIPT_GENERATED, reason(PcRx.handle(h, "script_run", m("name", "g.sh"))));
-        script(h, "x.sh", "echo com.android.settings | xargs pm disable-user\n");
-        h.answer = PcConfirm.DENY;
-        assertEquals(LinkPolicy.R_CONFIRM_DENIED, reason(PcRx.handle(h, "script_run", m("name", "x.sh"))));
-        assertTrue(h.ran.isEmpty());
-        // 普通脚本照旧直接跑
-        script(h, "ok.sh", "echo hello\nls /sdcard\n");
-        assertTrue(PcRx.handle(h, "script_run", m("name", "ok.sh")).ok);
-        // 没有 / 太大
-        int before = h.ranScripts.size();
-        PcRx.handle(h, "script_run", m("name", "none.sh"));
-        assertNull("没有文件：执行端拿不到字节（Android 侧回「没有这个脚本」、不跑）", h.ranScripts.get(before));
-        StringBuilder big = new StringBuilder();
-        while (big.length() <= PcRxPolicy.FILE_MAX) big.append("echo 0123456789abcdef\n");
-        script(h, "big.sh", big.toString());
-        assertFalse(PcRx.handle(h, "script_run", m("name", "big.sh")).ok);
-    }
-
-    @Test public void m2AndroidRunsPrivateCopyNotWorkspaceFile() throws Exception {
-        String a = src("app/src/com/onesay/assistant/v2/pclink/PcRxAndroid.java");
-        int i = a.indexOf("PcLanClient.Result scriptRun(String name, byte[] checked)");
-        assertTrue(i > 0);
-        String body = a.substring(i, a.indexOf("PcLanClient.Result shell(String command)", i));
-        assertFalse("不再按文件名回工作区重读", body.contains("resolveInside") || body.contains("workspace()"));
-        assertTrue(body.contains("PrivateScratch.dir(app, \"pcrun\")") && body.contains("out.write(checked)") && body.contains("copy.delete()"));
-        assertTrue(a.contains("scriptRun(PcRxPolicy.str(a, \"name\"), PcRx.checkedScript())"));
-    }
-
     // ================================================================== M3 读屏助手 socket 不核对端
 
-    @Test public void m3HelperPeerMustBeRootOrShell() throws Exception {
-        assertTrue(com.onesay.assistant.v2.fastscreen.FsProtocol.helperPeerOk(0));
+    @Test public void m3HelperPeerMustBeShellOnly() throws Exception {
+        // [mika-route D] root 守护（uid 0）一档已删：只认 Shizuku（uid 2000）
+        assertFalse(com.onesay.assistant.v2.fastscreen.FsProtocol.helperPeerOk(0));
         assertTrue(com.onesay.assistant.v2.fastscreen.FsProtocol.helperPeerOk(2000));
         for (int u : new int[]{1000, 1001, 10123, 10456, -1, 99999}) assertFalse(String.valueOf(u), com.onesay.assistant.v2.fastscreen.FsProtocol.helperPeerOk(u));
         String fs = src("app/src/com/onesay/assistant/v2/fastscreen/FastScreen.java");
-        int c = fs.indexOf("private boolean connectOnce()");
-        String body = fs.substring(c, fs.indexOf("private void closeQuiet()", c));
-        assertTrue(body.contains("getPeerCredentials().getUid()") && body.contains("FsProtocol.helperPeerOk(peer)"));
-        assertTrue("核完才当成已连上", body.indexOf("helperPeerOk") < body.indexOf("mSock = s"));
+        assertFalse("LocalSocket 客户端（connectOnce）已随守护删除", fs.contains("connectOnce(") || fs.contains("new LocalSocket") || fs.contains("LocalSocketAddress"));
+        assertTrue("rootHelper 恒 false", fs.contains("public boolean rootHelper()") && fs.contains("return false;"));
     }
 
     // ================================================================== M4 全局按键（之前已修，补回归）

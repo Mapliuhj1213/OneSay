@@ -245,9 +245,8 @@ public final class ShortcutHooks {
                 return ExecutionResult.success(cap, args, "已加日程：" + row.get("title"), true, "plan.event.add");
             }
             if (ShortcutActions.BRIEF_PLAY.equals(cap.sign)) {
-                boolean ok = com.onesay.assistant.v2.brief.BriefRemote.sendNow(ctx, com.onesay.assistant.v2.brief.BriefControl.Cmd.REPLAY, 0);
-                return ok ? ExecutionResult.success(cap, args, "已开始播报晨间简报", false, "brief")
-                        : ExecutionResult.failed(ErrorCode.EXEC_FAILED, "晨间简报没响应", "brief send failed", cap, args);
+                // [mika-route D] root 广播 REPLAY 已删，晨间简报语音控制暂停（伴侣接口未落地）：不谎称已开始
+                return ExecutionResult.failed(ErrorCode.EXEC_FAILED, "晨间简报语音控制已暂停（Mika 路线，伴侣接口还没接好）", "brief paused", cap, args);
             }
             if (ShortcutActions.UI_TAP.equals(cap.sign)) {   // ★ a11y-labels：按标签找控件再点（不存坐标）
                 return com.onesay.assistant.v2.a11ylabel.LabelTapHooks.run(ctx, cap, args);

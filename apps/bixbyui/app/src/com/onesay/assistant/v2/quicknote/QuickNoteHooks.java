@@ -98,7 +98,7 @@ public final class QuickNoteHooks {
         ensureListener(app);
         final String islandId = "quicknote-" + t0;
         IslandHost.Channel ch = channel();
-        boolean silent = "long".equals(source) && com.onesay.assistant.v2.wake.WakeService.lastLongWasSilent();
+        boolean silent = false;   // [mika-route C] 守护 v8 长按静默标记已下线，长按一律按面板已出处理（先收面板再读屏）
         if ("long".equals(source)) {
             sLongNoteAt = t0;
             sLongNoteLocked = keyguardLocked(app);

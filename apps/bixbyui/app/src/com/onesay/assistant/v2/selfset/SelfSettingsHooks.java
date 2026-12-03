@@ -320,7 +320,16 @@ public final class SelfSettingsHooks {
                     if (n != null) t = n.target;
                 }
                 if (t == null || t == SelfCatalog.Target.NONE) {
-                    return ExecutionResult.failed(ErrorCode.SCHEMA_INVALID, "不知道「" + key + "」在哪一页", "no target", cap, a);
+                    // ★ exec-chain P7：OneSay 自己的设置里没有这一项，别直接报错——可能是系统设置页（如「电池」「关于手机」），直接跳过去；
+                    // 对不上任何专属页才报不知道在哪一页。
+                    String action = com.onesay.assistant.v2.apifirst.RouteTool.settingsPageAction(key);
+                    if (action == null) {
+                        return ExecutionResult.failed(ErrorCode.SCHEMA_INVALID, "不知道「" + key + "」在哪一页", "no target", cap, a);
+                    }
+                    boolean ok = SelfSettingsAndroid.start(ctx, new android.content.Intent(action));
+                    AppLogPoints.selfset("打开系统设置 " + action + (ok ? " 成功" : " 失败"));
+                    return ok ? ExecutionResult.success(cap, a, "已打开系统设置「" + key + "」。", ExecutionResult.Verification.UNVERIFIED, action)
+                            : ExecutionResult.failed(ErrorCode.EXEC_FAILED, "没能打开系统设置「" + key + "」，请到系统设置里找一下", "open failed", cap, a);
                 }
                 boolean ok = SelfSettingsAndroid.open(ctx, t);
                 AppLogPoints.selfset("打开 " + t.name() + (ok ? " 成功" : " 失败"));

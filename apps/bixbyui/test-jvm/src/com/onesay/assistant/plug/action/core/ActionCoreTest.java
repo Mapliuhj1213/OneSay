@@ -120,6 +120,10 @@ public class ActionCoreTest {
         assertEquals(RiskGate.Irrev.DELETE, RiskGate.detect("tap", "删除", null, false));
         assertNull(RiskGate.detect("tap", "确定", null, false));
         assertNull(RiskGate.detect("type", "发送", null, false));
+        // ★ P0-1：type + enter 走 5 参版 —— 回车本身就是提交
+        assertEquals(RiskGate.Irrev.SEND, RiskGate.detect("type", "说点什么", "comment_input", true, true));
+        assertNull(RiskGate.detect("type", "搜索", "search_box", true, true));
+        assertNull(RiskGate.detect("type", "说点什么", "comment_input", true, false));
         assertNull(RiskGate.detect("tap", "发送", null, true));
         assertEquals(RiskGate.Irrev.SEND, RiskGate.detect("tap", "", "com.tencent.mm:id/send_btn", false));
         RiskGate.Risk r = RiskGate.assess("tap", RiskGate.Irrev.SUBMIT, Arrays.asList("合计 ¥ 32.50"));

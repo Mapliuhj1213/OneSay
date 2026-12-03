@@ -3,11 +3,12 @@ package com.onesay.assistant.v2.brief;
 /**
  * 晨间播报 v2 的 4 条语音控制（lane-a 第 2 项，PLAN ④「再播一遍 / 跳过 / 详细说说 / 停」）。纯 Java，JVM 可测。
  *
- * <h3>怎么控制 v2</h3>
- * v2 的 {@code V2ControlReceiver} 是 exported=false，只能 root 发：
- * <pre>am broadcast -n com.onesay.clock/.V2ControlReceiver -a com.onesay.clock.&lt;REPLAY|SKIP|DETAIL|STOP&gt; [--es index N]</pre>
- * （包名取自 {@link BriefState#SENDER_PKG}；开源版时钟侧尚无该接收端。）
- * 命令由 {@link #amCommand} 用常量拼出（动作来自枚举、序号是 0..{@link #MAX_INDEX} 的整数），不拼接任何用户原话。
+ * <h3>控制 v2（已暂停）</h3>
+ * [mika-route D TODO] 晨间播报语音控制（REPLAY / SKIP / DETAIL / STOP）随 root 广播删除而暂停：
+ * v2 的 {@code V2ControlReceiver} 是 exported=false，原来只能 root 发 {@code am broadcast}；
+ * 开源版时钟侧尚无该接收端。恢复前要在伴侣通道（LinkProvider / CompanionLink）上落
+ * REPLAY / SKIP / DETAIL / STOP 四个方法，再把解析（{@link #parse}）与确认文案（{@link #ackText}）接回去。
+ * 解析本身仍保留：岛 / 按键的本地停播逻辑与「详细说说」的标题对账入口还在。
  * DETAIL 时 v2 只回一条 {@code BRIEF_STATE(DETAIL, index)}，展开由 {@link BriefDetail} 在 OneSay 一侧用大模型 + 搜索做。
  *
  * <h3>什么时候接管（避免抢走别的意图的「再播一遍 / 停」）</h3>
@@ -25,9 +26,6 @@ public final class BriefControl {
 
     private BriefControl() {}
 
-    public static final String PKG = BriefState.SENDER_PKG;
-    public static final String RECEIVER = PKG + "/.V2ControlReceiver";
-    public static final String ACTION_PREFIX = PKG + ".";
     /** 新闻条数上限（v2 照读 5 条原标题），多给几位余量。 */
     public static final int MAX_INDEX = 9;
     /** 裸短句接管的活跃窗口。 */
@@ -137,17 +135,6 @@ public final class BriefControl {
     }
 
     // ------------------------------------------------------------------ 命令
-
-    /** root 执行的广播命令（常量拼接，不含用户文本）。DETAIL 的 index &lt; 0 时按 0。 */
-    public static String amCommand(Cmd cmd, int index) {
-        if (cmd == null) throw new IllegalArgumentException("cmd");
-        StringBuilder sb = new StringBuilder("am broadcast -n ").append(RECEIVER).append(" -a ").append(ACTION_PREFIX).append(cmd.name());
-        if (cmd == Cmd.DETAIL) {
-            int ix = index < 0 ? 0 : Math.min(index, MAX_INDEX);
-            sb.append(" --es index ").append(ix);
-        }
-        return sb.toString();
-    }
 
     /** 给用户的一句回话（面板 / 岛）。 */
     public static String ackText(Parsed p) {

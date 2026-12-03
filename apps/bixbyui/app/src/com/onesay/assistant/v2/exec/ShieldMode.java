@@ -33,7 +33,8 @@ public final class ShieldMode {
      * @param a11yConnected  无障碍服务此刻连着（能拿到它的窗口管理）
      */
     public static Mode choose(Route route, int sdk, boolean a11yConnected) {
-        if (route == Route.HELPER_ROOT || sdk <= LEGACY_MAX_SDK) return Mode.LEGACY;
+        // [mika-route D] HELPER_ROOT 已删：只剩 sdk 一档判 LEGACY
+        if (sdk <= LEGACY_MAX_SDK) return Mode.LEGACY;
         if (a11yConnected && (route == Route.A11Y_FIRST || route == Route.A11Y_ONLY)) return Mode.A11Y_OVERLAY;
         if (route == Route.HELPER || route == Route.A11Y_FIRST || route == Route.A11Y_ONLY) return Mode.GLOW_ONLY;
         return Mode.LEGACY;   // 没走 chooseBackend（NONE / 未知）：不改原行为

@@ -273,9 +273,13 @@ public class Ground1124Test {
         String reset = "{\"steps\":[{\"do\":\"reset_app\"}]}";
         VScript pl = new VScript(reset, reset, reset, "{\"done\":\"好\"}");
         PhoneAgent a = new PhoneAgent(ph, pl, new FakeScreens.Host());
-        a.run("x", "com.example.shop");
+        PhoneAgent.Result r = a.run("x", "com.example.shop");
         assertEquals(ScreenGround.MAX_RESETS, a.resets);
-        assertTrue(pl.s.users.get(3), pl.s.users.get(3).contains("不再退"));
+        // ★ exec-chain P2：卡住直接收尾不再问用户——第 3 次 reset 被拒后，连续 3 次同样动作没进展就 FAILED，
+        // 不再走到第 4 次模型调用；「不再退」落在最后一批执行报告（= FAILED 的部分结果）里。
+        assertEquals(PhoneAgent.Status.FAILED, r.status);
+        assertTrue("status=" + r.status + " answer=" + r.answer + " reason=" + r.reason,
+                (r.answer + r.reason).contains("不再退"));
     }
 
     @Test public void startNoteOffersResetEvenWhenTreeIsFine() {

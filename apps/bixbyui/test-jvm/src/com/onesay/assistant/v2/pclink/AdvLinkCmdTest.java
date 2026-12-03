@@ -129,8 +129,8 @@ public class AdvLinkCmdTest {
         String[][] phMap = {{"ping", "QUERY"}, {"caps", "QUERY"}, {"status", "QUERY"}, {"level", "QUERY"}, {"file_list", "READ_PRIVATE"},
                 {"script_list", "READ_PRIVATE"}, {"find_phone", "HARMLESS"}, {"screen_on", "HARMLESS"}, {"notify", "HARMLESS"}, {"flashlight", "HARMLESS"},
                 {"volume_set", "SIMPLE_SETTING"}, {"setting_set", "SIMPLE_SETTING"}, {"open_url", "OPEN_URL"}, {"open_app", "OPEN_APP"},
-                {"clipboard_set", "CLIPBOARD_WRITE"}, {"file_write", "WORKSPACE_WRITE"}, {"uninstall_app", "UNINSTALL_APP"}, {"script_run", "RUN_WS_SCRIPT"},
-                {"sys_exec", "SHELL_EXEC"}, {"screenshot", "UNKNOWN"}, {"shutdown", "UNKNOWN"}, {"app_close", "UNKNOWN"}};
+                {"clipboard_set", "CLIPBOARD_WRITE"}, {"file_write", "WORKSPACE_WRITE"}, {"uninstall_app", "UNINSTALL_APP"},
+                {"screenshot", "UNKNOWN"}, {"shutdown", "UNKNOWN"}, {"app_close", "UNKNOWN"}}; // [mika-route E] 手机端 script_run / sys_exec 已删（pcMap 那两行是电脑端，保留）
         for (String[] p : phMap) add(out, seen, "phoneMap", p[0], p[1]);
         return out;
     }

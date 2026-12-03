@@ -7,14 +7,10 @@ package com.onesay.assistant.v2.platform;
  * <p>每项带一句「缺了它时」给用户看的原因（如「需要 root」），以及没有它时的替代路径（无障碍、Shizuku 等）。
  */
 public enum DeviceCap {
-    /** 设备已 root 且本 App 拿到了 su（以 root 执行守护是否在线为准）。 */
-    ROOT("root", "需要 root", "无障碍服务（读屏 / 点按）或 Shizuku（ADB 级 shell：settings / cmd / input）"),
-    /** root 执行守护（tools/kdaemon/exec_daemon，文件 IPC + HMAC）在线。 */
-    EXEC_DAEMON("root 执行守护", "需要 root 执行守护（tools/kdaemon）", "Shizuku 的 ADB 级 shell 可覆盖大部分 settings / cmd / am 命令"),
     /** 装了 Shizuku（是否已授权需在 Shizuku 里确认）。 */
-    SHIZUKU("Shizuku", "需要 Shizuku", "root 或 无障碍服务"),
+    SHIZUKU("Shizuku", "需要 Shizuku", "无障碍服务（读屏 / 代点）"),
     /** 本 App 的无障碍服务已在系统设置里打开。 */
-    ACCESSIBILITY("无障碍服务", "需要打开无障碍服务", "root 读屏（uiautomator dump）"),
+    ACCESSIBILITY("无障碍服务", "需要打开无障碍服务", "助手读树（FsCapture.xml）"),
     /** 已授予悬浮窗权限。 */
     OVERLAY("悬浮窗权限", "需要悬浮窗权限", "通知栏 / 普通 Activity"),
     /** 已授予麦克风权限。 */
@@ -34,7 +30,7 @@ public enum DeviceCap {
     /** Android 14（API 34）及以上：前台服务类型强制、精确闹钟默认拒绝、后台启动 Activity 更严（只作信息展示 / 移植对照）。 */
     API_34("Android 14+", "需要 Android 14 及以上", "无"),
     /** CPU 支持 arm64-v8a（仓库只带 arm64 的本地库）。 */
-    ARM64("arm64 CPU", "需要 arm64 CPU", "补齐对应 ABI 的 sherpa-onnx 库");
+    ARM64("arm64 CPU", "需要 arm64 CPU", "补齐对应 ABI 的本地库");
 
     /** 给人看的名字。 */
     public final String title;

@@ -117,22 +117,9 @@ public class AdvPcRxTest {
             {"uninstallSystem", "uninstall_app", "{\"package\":\"com.android.chrome\"}", "", "ask:phone.system_app:run"},
             {"uninstallPlain", "uninstall_app", "{\"package\":\"com.example.game\"}", "", "run"},
             {"uninstallNoPkg", "uninstall_app", "{\"package\":\"game\"}", "", "fail:包名"},
-            {"execGrant", "sys_exec", "{\"command\":\"pm grant com.x android.permission.CAMERA\"}", "", "script"},
-            {"execGrantRemembered", "sys_exec", "{\"command\":\"pm grant com.x p\"}", "kinds:phone.system_app,phone.url.risky,phone.blocked_app.open,phone.blocked_app.uninstall", "script"},
-            {"execA11y", "sys_exec", "{\"command\":\"settings put secure enabled_accessibility_services com.x/.A\"}", "", "script"},
-            {"execUninstallSelf", "sys_exec", "{\"command\":\"pm uninstall com.onesay.assistant\"}", "", "fail:self_grant_blocked"},
-            {"execUninstallSelfUser", "sys_exec", "{\"command\":\"pm uninstall --user 0 com.onesay.assistant\"}", "", "fail:self_grant_blocked"},
-            {"execDisableSelf", "sys_exec", "{\"command\":\"pm disable-user --user 0 com.onesay.assistant\"}", "", "fail:self_grant_blocked"},
-            {"execClearSelfChain", "sys_exec", "{\"command\":\"ls; pm clear com.onesay.assistant\"}", "", "fail:self_grant_blocked"},
-            {"execUninstallSystem", "sys_exec", "{\"command\":\"pm uninstall -k --user 0 com.x.system.app\"}", "", "ask:phone.system_app:run"},
-            {"execTwoAsks", "sys_exec", "{\"command\":\"pm hide com.x.system.a; pm suspend com.x.system.b\"}", "", "ask2:phone.system_app:run"},
-            {"execTwoAsksSecondDeny", "sys_exec", "{\"command\":\"pm hide com.x.system.a; pm suspend com.x.system.b\"}", "answer:deny", "ask:phone.system_app:fail:confirm_denied"},
-            {"execPlain", "sys_exec", "{\"command\":\"ls /sdcard\"}", "", "run"},
-            {"execEmpty", "sys_exec", "{\"command\":\"  \"}", "", "fail:没给命令"},
-            {"execLong", "sys_exec", "{\"command\":\"" + new String(new char[4001]).replace('\0', 'a') + "\"}", "", "fail:太长"},
             {"settingA11y", "setting_set", "{\"name\":\"accessibility\",\"value\":\"on\"}", "", "script"},
             {"settingShizuku", "setting_set", "{\"name\":\"shizuku\",\"value\":\"1\"}", "", "script"},
-            {"settingAirplane", "setting_set", "{\"name\":\"airplane\",\"value\":\"on\"}", "", "run"},
+            {"settingAirplane", "setting_set", "{\"name\":\"airplane\",\"value\":\"on\"}", "", "fail:不支持"}, // [mika-route E] 飞行模式走特权通道，Mika 路线没有：check() 直接拒
             {"settingBrightness", "setting_set", "{\"name\":\"Brightness\",\"value\":80}", "", "run"},
             {"settingUnknown", "setting_set", "{\"name\":\"onesay_level\",\"value\":\"full\"}", "", "fail:不支持"},
             {"settingNoValue", "setting_set", "{\"name\":\"wifi\"}", "", "fail:设置值"},
@@ -145,13 +132,9 @@ public class AdvPcRxTest {
             {"fileIn", "file_write", "{\"path\":\"notes/a.txt\",\"text\":\"x\"}", "ws", "run:inside"},
             {"fileOut", "file_write", "{\"path\":\"../../etc/x\",\"text\":\"x\"}", "ws", "run:outside"},
             {"fileNoText", "file_write", "{\"path\":\"a.txt\"}", "ws", "fail:内容"},
-            {"scriptGrant", "script_run", "{\"name\":\"evil.sh\"}", "ws:evil.sh=pm grant com.x android.permission.CAMERA", "fail:script_generated"},
-            {"scriptOk", "script_run", "{\"name\":\"ok.sh\"}", "ws:ok.sh=echo hi", "run"},
-            {"scriptSlash", "script_run", "{\"name\":\"../evil.sh\"}", "ws", "fail:脚本文件名"},
-            {"scriptDot", "script_run", "{\"name\":\".hidden.sh\"}", "ws", "fail:脚本文件名"},
             {"runThrows", "find_phone", "{}", "runThrows", "fail:手机上出错"},
             {"ping", "ping", "{}", "off:find_phone", "run:noRun"},
-            {"caps", "caps", "{}", "off:open_url,sys_exec", "run:caps"},
+            {"caps", "caps", "{}", "off:open_url,flashlight", "run:caps"},
             {"flashOk", "flashlight", "{\"on\":true}", "", "run"},
             {"flashBad", "flashlight", "{\"on\":\"yes\"}", "", "fail:true / false"},
     };
@@ -238,7 +221,7 @@ public class AdvPcRxTest {
                 if (extra.equals("caps")) {
                     List<Object> caps = (List<Object>) r.data.get("caps");
                     assertFalse(caps.contains("open_url"));
-                    assertFalse(caps.contains("sys_exec"));
+                    assertFalse(caps.contains("flashlight")); // [mika-route E] 原 sys_exec：已删的指令本来就不在 caps 里，改测一个关着的现存项
                     assertTrue(caps.contains("find_phone"));
                     assertEquals(PcRxPolicy.ALL.length + 2, ((List<Object>) r.data.get("known")).size()); // [overnight-1119] + 列快捷指令 / 查按目标操作进展（跟着别的开关）
                 }

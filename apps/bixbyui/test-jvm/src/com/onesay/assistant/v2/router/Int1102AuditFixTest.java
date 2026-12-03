@@ -57,13 +57,20 @@ public class Int1102AuditFixTest {
         assertFalse(ft.decision.useAgentLoop);
     }
 
-    @Test public void muteAllCommandsPassDaemon() throws Exception {
-        org.junit.Assume.assumeTrue(com.onesay.assistant.v2.sec.SecIntExecWhitelistCiTest.haveSh());
+    @Test public void muteAllCommandsMikaState() throws Exception {
+        // [mika-route D] 守护已删，静音不再过 shell：stream 3 由 ShizukuCompat.mediaVolume() 本地救援；
+        //   stream 2/5/1 与 svc nfc 不在 Shizuku 白名单内（见 MIKA_TEMPLATE_MIGRATION.md §2），等 SYSAPI 迁移补 AudioManager 直调
+        com.onesay.plugin.exec.shizuku.ShizukuWhitelist wl =
+                new com.onesay.plugin.exec.shizuku.ShizukuWhitelist("com.onesay.assistant");
         for (String c : com.onesay.assistant.v2.executor.backend.ShellPrograms.MUTE_ALL_CMDS) {
-            String v = com.onesay.assistant.v2.sec.SecIntExecWhitelistCiTest.check(c);
-            assertTrue(c + " → " + v, v.startsWith("ALLOW"));
+            if (c.contains("--stream 3 ")) {
+                assertTrue(c + " 应被本地救援", com.onesay.assistant.v2.platform.ShizukuCompat.mediaVolume(c) >= 0);
+            } else {
+                assertEquals(c + " 未被本地救援", -1, com.onesay.assistant.v2.platform.ShizukuCompat.mediaVolume(c));
+                assertFalse(c + " 不在 Shizuku 白名单内", wl.check(c).allowed);
+            }
         }
-        assertTrue(com.onesay.assistant.v2.sec.SecIntExecWhitelistCiTest.check(com.onesay.assistant.v2.executor.backend.ShellPrograms.NFC_ON).startsWith("ALLOW"));
+        assertFalse("svc nfc 不在 Shizuku 白名单内", wl.check(com.onesay.assistant.v2.executor.backend.ShellPrograms.NFC_ON).allowed);
     }
 
     // ------------------------------------------------------------------ 批量：待办

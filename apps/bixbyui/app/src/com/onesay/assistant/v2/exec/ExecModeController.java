@@ -56,7 +56,6 @@ public final class ExecModeController implements PhoneAgent.Host, ExecBridge.Lis
     private volatile String mPkg;
     private ShieldOverlay mShield;
     private FastScreenDriver mDriver;
-    private Thread mNavPoll;
     private final Object mWait = new Object();
     private volatile Boolean mConfirmAnswer;
     private View mSupplementView;
@@ -169,34 +168,12 @@ public final class ExecModeController implements PhoneAgent.Host, ExecBridge.Lis
         driver.setShield(mShield);
         setWho(ControlColor.Who.AGENT);
         // ④ 导航键观察（返回 / 主页 = 紧急接管）
-        // [exec-1124 B] 手势导航时看左右边缘带 + 底边带（只留光晕时这是唯一能看到返回 / 上划手势的地方）
-        String w = FastScreen.get(mApp).backWatch();
-        ev("导航键观察：" + (w != null ? w : "没开起来（" + FastScreen.get(mApp).lastError() + "）"));
-        startNavPoll();
+        // [mika-route D] /dev/input 触摸观察已删（root 专属）：护罩上的导航键监听仍在；只留光晕时按返回不再能叫停执行
+        ev("导航键观察：未启用（Mika 路线无 /dev/input 触摸观察，护罩监听仍在）");
         ev("进入执行模式 " + mTitle + " pkg=" + mPkg);
     }
 
-    private void startNavPoll() {
-        mNavPoll = com.onesay.assistant.v2.util.Threads.start("ExecNavPoll", new Runnable() {
-            @Override public void run() {
-                FastScreen fs = FastScreen.get(mApp);
-                while (state.state() != ExecState.S.ENDED && !Thread.currentThread().isInterrupted()) {
-                    SystemClock.sleep(300);
-                    if (state.state() == ExecState.S.ENDED) break;
-                    String r = fs.takeNavTouches();
-                    if (r == null) continue;
-                    int b = num(r, "back="), h = num(r, "home=");
-                    if (b > 0 || h > 0) {
-                        navBack += b;
-                        navHome += h;
-                        navTakeover(ExecState.navWord(mGestureNav, b > 0), "触摸观察");
-                    }
-                }
-            }
-        });
-    }
-
-    /** 导航键紧急接管（护罩上按到导航栏，或助手的触摸观察计到）：只在执行中生效，接手 / 补充时不叠加。 */
+    /** 导航键紧急接管（护罩上按到导航栏）：只在执行中生效，接手 / 补充时不叠加。[mika-route D] 触摸观察一档已删。 */
     void navTakeover(String which, String via) {
         if (state.navKey(which)) {
             ev("导航键紧急接管（" + via + "）：" + which);
@@ -215,24 +192,10 @@ public final class ExecModeController implements PhoneAgent.Host, ExecBridge.Lis
     /** [exec-1124 B] 手势导航下触摸观察报的是边缘手势（提示文字跟着换）。 */
     private volatile boolean mGestureNav;
 
-    static int num(String s, String key) {
-        int k = s.indexOf(key);
-        if (k < 0) return 0;
-        int e = k + key.length();
-        while (e < s.length() && Character.isDigit(s.charAt(e))) e++;
-        try {
-            return Integer.parseInt(s.substring(k + key.length(), e));
-        } catch (NumberFormatException x) {
-            return 0;
-        }
-    }
-
     /** 结束：撤掉一切覆盖层、岛显示完成 / 没完成 + 结果卡、播模板短句。 */
     public void finish(final boolean ok, final String resultText) {
         state.end();
         clearWho();
-        if (mNavPoll != null) mNavPoll.interrupt();
-        FastScreen.get(mApp).backWatchOff();
         ExecBridge.detach(mId);
         if (sCurrent == this) sCurrent = null;
         synchronized (mWait) {

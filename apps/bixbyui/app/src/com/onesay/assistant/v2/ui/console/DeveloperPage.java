@@ -86,9 +86,7 @@ final class DeveloperPage extends Console.BuiltPage {
         LinearLayout info = k.group(col, "运行信息");
         com.onesay.assistant.v2.capability.CapabilityRegistry reg = com.onesay.assistant.v2.capability.CapabilityRegistry.getInstance();
         k.valueRow(info, "原子能力", "其中自动挖掘 " + reg.minedCount() + " 项", reg.size() + " 项", ConsoleHost.TONE_NORMAL);
-        ConsoleStatus.Snapshot s = StatusProbe.last();
-        k.valueRow(info, "Root 通道（File IPC）", null, s == null || s.rootOk == null ? "未知" : (s.rootOk ? "在线就绪" : "离线"),
-                s == null || s.rootOk == null ? ConsoleHost.TONE_MUTED : (s.rootOk ? ConsoleHost.TONE_OK : ConsoleHost.TONE_BAD));
+        k.valueRow(info, "Root 通道", "Mika 路线不使用 root 通道；执行走 Shizuku 白名单", "未启用（Mika 路线不使用 root 通道）", ConsoleHost.TONE_MUTED);
         k.valueRow(info, "唤醒引擎", com.onesay.assistant.v2.wake.WakeService.getStatusText(), com.onesay.assistant.v2.wake.AssistantPause.isPaused(c.act) ? "已暂停" : "—",
                 ConsoleHost.TONE_NORMAL);
 
@@ -127,7 +125,7 @@ final class DeveloperPage extends Console.BuiltPage {
         if (s != null) {
             sb.append("pills=").append(ConsoleStatus.pills(s)).append("\nproblems=").append(ConsoleStatus.allProblems(s))
                     .append("\nvision=").append(s.visionModel).append(" asr=").append(s.asrConfigured).append(" overlay=").append(s.overlayOk)
-                    .append(" battery=").append(s.batteryWhitelisted).append(" voiceprint=").append(s.voiceprint).append('\n');
+                    .append(" battery=").append(s.batteryWhitelisted).append('\n');
         }
         sb.append("wake=").append(com.onesay.assistant.v2.wake.WakeService.getStatusText()).append(" paused=")
                 .append(com.onesay.assistant.v2.wake.AssistantPause.isPaused(c.act)).append('\n');

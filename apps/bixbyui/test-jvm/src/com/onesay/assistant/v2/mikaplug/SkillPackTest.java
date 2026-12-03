@@ -35,7 +35,7 @@ public class SkillPackTest {
         SkillPack.reset(null);
     }
 
-    /** AgentLoop 能看到的全部工具签名：注册表 + 常驻 / 探针 / 点界面 / 识屏指代 / 记忆检索 / run_command。 */
+    /** AgentLoop 能看到的全部工具签名：注册表 + 常驻 / 探针 / 点界面 / 识屏指代 / 记忆检索。[mika-route D] run_command 已删。 */
     static Set<String> agentTools() {
         Set<String> s = new HashSet<String>();
         for (Capability c : CapabilityRegistry.getInstance().listCapabilities()) s.add(c.sign);
@@ -43,7 +43,7 @@ public class SkillPackTest {
                 com.onesay.assistant.v2.agent.LoopTools.SIGN_TODO, com.onesay.assistant.v2.agent.LoopTools.SIGN_ASK, com.onesay.assistant.v2.agent.LoopTools.SIGN_END,
                 com.onesay.assistant.v2.agenttools.ToolTiers.SIGN_GUI_OPERATE, com.onesay.assistant.v2.agenttools.ToolTiers.SIGN_GUI_ENTRY,
                 com.onesay.assistant.v2.probe.ProbeEngine.SIGN_APPS, com.onesay.assistant.v2.probe.ProbeEngine.SIGN_APP_INTENTS, com.onesay.assistant.v2.probe.ProbeEngine.SIGN_SHELL_READ,
-                com.onesay.assistant.v2.s2.S2Capabilities.SIGN_SEARCH, RootCmd.SIGN,
+                com.onesay.assistant.v2.s2.S2Capabilities.SIGN_SEARCH,
                 com.onesay.assistant.v2.vision.screenref.ScreenRefCapabilities.SIGN_CONTEXT, com.onesay.assistant.v2.vision.screenref.ScreenRefCapabilities.SIGN_NAV,
                 com.onesay.assistant.v2.vision.screenref.ScreenRefCapabilities.SIGN_CALENDAR, com.onesay.assistant.v2.vision.screenref.ScreenRefCapabilities.SIGN_OPEN_URL,
                 com.onesay.assistant.v2.vision.screenref.ScreenRefCapabilities.SIGN_COPY));

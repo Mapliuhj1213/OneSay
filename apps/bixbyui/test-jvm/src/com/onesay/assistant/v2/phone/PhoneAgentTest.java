@@ -171,16 +171,17 @@ public class PhoneAgentTest {
         assertEquals(0, pl.users.size());
     }
 
-    @Test public void stuckAsksUserInsteadOfFailing() {
+    /** ★ exec-chain P2（行为改动）：卡住直接 FAILED 收尾，不再问用户「还要继续吗」（以前问一次、用户让停才停；T2 问完继续又绕 30+ 轮）。 */
+    @Test public void stuckFailsWithoutAskingUser() {
         FakeScreens.Phone ph = settingsPhone();
         String noop = "{\"steps\":[{\"do\":\"tap\",\"id\":{id:蓝牙}}]}";
         FakeScreens.Script pl = new FakeScreens.Script(noop, noop, noop, noop, noop, noop);
         FakeScreens.Host h = new FakeScreens.Host();
         h.resumeWith = PhoneAgent.Resume.STOP;
         PhoneAgent.Result r = new PhoneAgent(ph, pl, h).run("x", null);
-        assertEquals(1, h.resumes.size());
-        assertTrue(h.resumes.get(0), h.resumes.get(0).startsWith("好像卡住了"));
-        assertEquals(PhoneAgent.Status.STOPPED, r.status);
+        assertEquals(0, h.resumes.size());
+        assertEquals(PhoneAgent.Status.FAILED, r.status);
+        assertEquals(3, r.modelCalls);
     }
 
     @Test public void modelCallLimitAsksToContinue() {
@@ -203,13 +204,14 @@ public class PhoneAgentTest {
         assertEquals(PhoneAgent.Status.STOPPED, r.status);
     }
 
-    @Test public void unmetConditionHandsBackToModel() {
+    /** ★ exec-chain P4（行为改动）：文字期望没等到、但动作已生效 → 批处理继续做下一步，不再整批交回模型；「没等到」的说法仍写进下一轮提示。 */
+    @Test public void unmetTextExpectContinuesBatch() {
         FakeScreens.Phone ph = settingsPhone();
         FakeScreens.Script pl = new FakeScreens.Script(
                 "{\"steps\":[{\"do\":\"tap\",\"id\":{id:蓝牙},\"expect\":\"不存在的字\",\"timeout_s\":1},{\"do\":\"tap\",\"id\":{id:WLAN}}]}",
                 "{\"done\":\"放弃\"}");
         PhoneAgent.Result r = new PhoneAgent(ph, pl, new FakeScreens.Host()).run("x", null);
-        assertFalse(ph.log.contains("tap WLAN"));
+        assertTrue(ph.log.contains("tap WLAN"));
         assertTrue(pl.users.get(1), pl.users.get(1).contains("没等到「不存在的字」出现"));
         assertEquals(PhoneAgent.Status.DONE, r.status);
     }
@@ -321,5 +323,158 @@ public class PhoneAgentTest {
         assertEquals(0, h.resumes.size());
         assertEquals(PhoneAgent.Status.FAILED, r.status);
         assertTrue(r.reason, r.reason.startsWith("未完成"));
+    }
+
+    /** ★ exec-chain P2：同一动作连做 3 次界面都没变 → 直接 FAILED 收尾，不问用户「还要继续吗」（上一轮 T2 问完又绕 30+ 轮）。 */
+    @Test public void stuckLoopFailsWithoutAskingUser() {
+        FakeScreens.Phone ph = new FakeScreens.Phone();
+        ph.add("home", FakeScreens.screen("p", "a").button("没用"));
+        String tap = "{\"steps\":[{\"do\":\"tap\",\"id\":{id:没用}}]}";
+        String[] outs = new String[12];
+        for (int i = 0; i < outs.length; i++) outs[i] = tap;
+        FakeScreens.Host h = new FakeScreens.Host();
+        PhoneAgent.Result r = new PhoneAgent(ph, new FakeScreens.Script(outs), h).run("点那个没用的", null);
+        assertEquals(PhoneAgent.Status.FAILED, r.status);
+        assertEquals(0, h.resumes.size());
+        assertEquals(3, r.modelCalls);
+        assertEquals(3, r.actions);
+        assertTrue(r.reason, r.reason.contains("界面都没变化") || r.reason.contains("没有任何变化"));
+        assertTrue("部分结果（最后一批报告）要带回来", r.answer.length() > 0);
+    }
+
+    /** ★ exec-chain P3：模型想用现成的 App 顶替目标 → 整批拒掉、一步都不执行，下一轮逼它走核实/安装链。 */
+    @Test public void substitutionGuardRejectsBatch() {
+        FakeScreens.Phone ph = new FakeScreens.Phone();
+        ph.add("home", FakeScreens.screen("p", "a").button("计算器"));
+        FakeScreens.Script pl = new FakeScreens.Script(
+                "{\"steps\":[{\"do\":\"tap\",\"id\":{id:计算器}}],\"note\":\"OpenCalc 没装，先用现成的计算器顶替\"}",
+                "{\"done\":\"已核实，没装\"}");
+        FakeScreens.Host h = new FakeScreens.Host();
+        PhoneAgent.Result r = new PhoneAgent(ph, pl, h).run("打开 OpenCalc", null);
+        assertEquals(PhoneAgent.Status.DONE, r.status);
+        assertEquals(0, r.actions);
+        assertFalse(ph.log.toString(), ph.log.contains("tap 计算器"));
+        assertTrue(pl.users.get(1), pl.users.get(1).contains("不许用现有的顶替"));
+    }
+
+    /** ★ exec-chain P4：第一步的期望文字没等到、但动作已生效 → 批处理继续做下一步（T6：type 轮不到就是这么断的）。 */
+    @Test public void batchContinuesAfterFailedTextExpect() {
+        FakeScreens.Phone ph = new FakeScreens.Phone();
+        ph.add("chat", FakeScreens.screen("com.tencent.mobileqq", "Chat").edit("输入消息", "input").button("发送"));
+        FakeScreens.Script pl = new FakeScreens.Script(
+                "{\"steps\":[{\"do\":\"tap\",\"id\":{id:输入消息},\"expect\":\"不存在的提示\"},{\"do\":\"type\",\"id\":{id:输入消息},\"text\":\"你好\"},{\"do\":\"tap\",\"id\":{id:发送}}]}",
+                "{\"done\":\"发了\"}");
+        FakeScreens.Host h = new FakeScreens.Host();
+        PhoneAgent.Result r = new PhoneAgent(ph, pl, h).run("给他说你好", null);
+        assertEquals(PhoneAgent.Status.DONE, r.status);
+        assertEquals(3, r.actions);
+        assertTrue(ph.log.toString(), ph.log.contains("type 你好"));
+        assertTrue(ph.log.toString(), ph.log.contains("tap 发送"));
+        assertTrue(pl.users.get(1), pl.users.get(1).contains("期望文字没等到"));
+    }
+
+    /** ★ exec-chain P4：动作失败（打开类期望没满足）时照旧整批断掉、交回模型。 */
+    @Test public void batchStillBreaksOnFailedLaunchExpect() {
+        FakeScreens.Phone ph = new FakeScreens.Phone();
+        ph.add("home", FakeScreens.screen("p", "a").button("设置"));
+        FakeScreens.Script pl = new FakeScreens.Script(
+                "{\"steps\":[{\"do\":\"launch\",\"app\":\"com.android.settings\",\"expect_app\":\"com.android.settings\"},{\"do\":\"tap\",\"id\":{id:设置}}]}",
+                "{\"done\":\"停\"}");
+        FakeScreens.Host h = new FakeScreens.Host();
+        PhoneAgent.Result r = new PhoneAgent(ph, pl, h).run("打开设置再点设置", null);
+        // launch 成功（FakeScreens.Phone.launch 恒 true）但前台仍是 home：expect_app 没等到 → 断批，tap 没执行
+        assertEquals(1, r.actions);
+        assertFalse(ph.log.toString(), ph.log.contains("tap 设置"));
+    }
+
+    @Test public void effectOkAndTextExpectOnly() {
+        assertTrue(PhoneAgent.effectOk("已点击"));
+        assertTrue(PhoneAgent.effectOk("等待"));
+        assertTrue(PhoneAgent.effectOk("已输入"));
+        assertFalse(PhoneAgent.effectOk("点击失败"));
+        assertFalse(PhoneAgent.effectOk("打不开 微信：手机上没找到"));
+        assertFalse(PhoneAgent.effectOk("没打开 设置：用户没同意"));
+        assertFalse(PhoneAgent.effectOk("不支持"));
+        assertFalse(PhoneAgent.effectOk("输入后读回「xx」"));
+        assertFalse(PhoneAgent.effectOk(null));
+        PhonePlan.Step text = PhonePlan.parse("{\"steps\":[{\"do\":\"tap\",\"id\":1,\"expect\":\"x\"}]}", false, false).steps.get(0);
+        assertTrue(PhoneAgent.textExpectOnly(text));
+        PhonePlan.Step app = PhonePlan.parse("{\"steps\":[{\"do\":\"launch\",\"app\":\"com.x\",\"expect_app\":\"com.x\"}]}", false, false).steps.get(0);
+        assertFalse(PhoneAgent.textExpectOnly(app));
+        PhonePlan.Step el = PhonePlan.parse("{\"steps\":[{\"do\":\"wait_until\",\"until\":{\"el\":\"x\"}}]}", false, false).steps.get(0);
+        assertFalse(PhoneAgent.textExpectOnly(el));
+        PhonePlan.Step ut = PhonePlan.parse("{\"steps\":[{\"do\":\"wait_until\",\"until\":{\"text\":\"x\"}}]}", false, false).steps.get(0);
+        assertTrue(PhoneAgent.textExpectOnly(ut));
+    }
+
+    /** ★ exec-chain P5：settings 步骤直跳 Wi-Fi 页（不用在设置首页翻找），expect 在新页面上满足。 */
+    @Test public void settingsStepJumpsToWifiPage() {
+        FakeScreens.Phone ph = settingsPhone();
+        ph.taps.put("*|settings:wifi", "wlan");
+        FakeScreens.Script pl = new FakeScreens.Script(
+                "{\"steps\":[{\"do\":\"settings\",\"page\":\"wifi\",\"expect\":\"WLAN\"}]}",
+                "{\"done\":\"到了\"}");
+        FakeScreens.Host h = new FakeScreens.Host();
+        PhoneAgent.Result r = new PhoneAgent(ph, pl, h).run("打开 WLAN 设置", null);
+        assertEquals(PhoneAgent.Status.DONE, r.status);
+        assertTrue(ph.log.toString(), ph.log.contains("settings wifi"));
+        assertEquals("wlan", ph.cur);
+    }
+
+    /** ★ exec-chain P5：等「关于手机」时，屏上是三星叫法「我的手机」也算满足（别名展开）。 */
+    @Test public void untilTextAcceptsSettingsAlias() {
+        PhonePlan.Step s = PhonePlan.parse("{\"steps\":[{\"do\":\"wait_until\",\"until\":{\"text\":\"关于手机\"}}]}", false, false).steps.get(0);
+        UiTree u = FakeScreens.screen("com.android.settings", "S").row("我的手机", "型号 SM-N950N").ui(new UiTree.Ids());
+        assertTrue(PhoneAgent.untilMet(s, u));
+        UiTree other = FakeScreens.screen("com.android.settings", "S").row("显示", "亮度").ui(new UiTree.Ids());
+        assertFalse(PhoneAgent.untilMet(s, other));
+    }
+
+    /** ★ exec-chain P6：浏览器里只有 6 个元素（WebView 内容读不到）→ 也算看不见。 */
+    @Test public void browserThinTreeCountsAsBlind() {
+        UiTree chrome = FakeScreens.screen("com.android.chrome", "Chrome")
+                .button("地址栏").button("标签").button("菜单").text("加载中").text("网页标题").text("链接").ui(new UiTree.Ids());
+        assertEquals(6, chrome.els.size());
+        assertTrue(PhoneAgent.isBrowserPkg(chrome));
+        assertFalse(PhoneAgent.isBrowserPkg(FakeScreens.screen("com.android.settings", "S").button("显示").ui(new UiTree.Ids())));
+        assertTrue(PhoneAgent.installGoal("安装 OpenCalc"));
+        assertTrue(PhoneAgent.installGoal("下载一个应用"));
+        assertFalse(PhoneAgent.installGoal("打开 WLAN"));
+    }
+
+    /** ★ exec-chain P6：安装任务卡在浏览器里 → 第一轮提示就给改走 Play 商店的提示（只一次）。 */
+    @Test public void installGoalInBrowserHintsPlayStore() {
+        FakeScreens.Phone ph = new FakeScreens.Phone();
+        ph.add("web", FakeScreens.screen("com.android.chrome", "Chrome")
+                .button("地址栏").button("标签").button("菜单").text("加载中").text("网页标题").text("链接"));
+        FakeScreens.Script pl = new FakeScreens.Script("{\"done\":\"装好了\"}");
+        new PhoneAgent(new GroundPhone(ph), pl, new FakeScreens.Host()).run("安装 OpenCalc", null);
+        assertTrue(pl.users.get(0), pl.users.get(0).contains("Play 商店"));
+        assertTrue(pl.users.get(0), pl.users.get(0).contains("com.android.vending"));
+    }
+
+    /** 供 P6 测试：给 FakeScreens.Phone 加 GroundDriver 能力（截图拿不到，返回 null）。 */
+    static final class GroundPhone implements PhoneAgent.GroundDriver, PhoneAgent.SettingsOpener {
+        final FakeScreens.Phone ph;
+
+        GroundPhone(FakeScreens.Phone ph) {
+            this.ph = ph;
+        }
+
+        @Override public UiTree observe(UiTree.Ids ids) { return ph.observe(ids); }
+        @Override public boolean tap(UiTree.El e) { return ph.tap(e); }
+        @Override public boolean longPress(UiTree.El e, int ms) { return ph.longPress(e, ms); }
+        @Override public String type(UiTree.El e, String text) { return ph.type(e, text); }
+        @Override public boolean scroll(UiTree.El e, int dir) { return ph.scroll(e, dir); }
+        @Override public boolean swipe(int x1, int y1, int x2, int y2, int ms) { return ph.swipe(x1, y1, x2, y2, ms); }
+        @Override public boolean key(String key) { return ph.key(key); }
+        @Override public boolean launch(String pkg) { return ph.launch(pkg); }
+        @Override public void waitIdle(int idleMs, int timeoutMs) { ph.waitIdle(idleMs, timeoutMs); }
+        @Override public String describeScreen() { return ph.describeScreen(); }
+        @Override public long now() { return ph.now(); }
+        @Override public void sleep(long ms) { ph.sleep(ms); }
+        @Override public byte[] groundShot(int x, int y) { return null; }
+        @Override public String frameSig() { return null; }
+        @Override public boolean openSettings(String page) { return ph.openSettings(page); }
     }
 }

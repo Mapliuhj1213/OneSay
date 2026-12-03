@@ -26,7 +26,6 @@ import android.widget.Toast;
 import com.onesay.assistant.v2.kernel.ConsoleHost;
 import com.onesay.assistant.v2.kernel.FeatureKernel;
 import com.onesay.assistant.v2.router.L2LLMCompiler;
-import com.onesay.assistant.v2.ui.VoiceprintEnrollController;
 
 /**
  * [console R12] 控制台本体：主题、页面栈、给插件的 {@link ConsoleHost}、各页面共用的动作（授权、白名单、密钥对话框…）。
@@ -46,7 +45,6 @@ public final class Console implements ConsoleHost {
     ConsoleKit kit;
     final DevMode devGate = new DevMode();
     private HomePage mHome;
-    VoiceprintEnrollController vp;
 
     public Console(Activity act, L2LLMCompiler compiler) {
         this.act = act;
@@ -144,22 +142,7 @@ public final class Console implements ConsoleHost {
 
     private boolean mResumedOnce;
 
-    /** ★ feat/assist-role：「设为默认助理」——按顺序打开系统设置（请求角色 → 助理设置页 → 默认应用 → 应用信息）。 */
-    public void openAssistRole() {
-        com.onesay.assistant.v2.assist.AssistRoleHost.open(act, new com.onesay.assistant.v2.assist.AssistRoleHost.Hint() {
-            @Override public void show(String text) {
-                toast(text);
-            }
-        });
-    }
-
     public void onResume() {
-        // ★ feat/assist-role：请求助理角色被系统秒拒（原生系统不让 App 直接请求）→ 接着打开系统助理设置页
-        com.onesay.assistant.v2.assist.AssistRoleHost.resumeIfBounced(act, new com.onesay.assistant.v2.assist.AssistRoleHost.Hint() {
-            @Override public void show(String text) {
-                toast(text);
-            }
-        });
         com.onesay.assistant.v2.suggest.SuggestHost.permissionPoke();   // ★ fix/shot-1104：从系统权限页回来 → 截图源立刻重查存储权限
         try {   // ★ fix/chat-vision-1124 第 4 条：回到首页 / 设置 = 用户还在用，这次对话的保持期从现在重新算（到期的不复活）
             com.onesay.assistant.v2.router.ConversationMemory.getInstance().touch();
@@ -177,22 +160,7 @@ public final class Console implements ConsoleHost {
         return nav.back();
     }
 
-    public VoiceprintEnrollController voiceprint() {
-        if (vp == null) vp = new VoiceprintEnrollController(act);
-        return vp;
-    }
-
     public void onStop() {
-        // ★ 离开页面 = 声纹会话中止（录制必须看着引导文案念；没有页面就没有「停止」入口）
-        if (vp != null && vp.isActive()) {
-            vp.abort();
-            syncScreenOn();
-        }
-    }
-
-    void syncScreenOn() {
-        if (vp != null && vp.isActive()) act.getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-        else act.getWindow().clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
     }
 
     // ------------------------------------------------------------------ 外来页面（记一记 QuickNotePage）
@@ -250,20 +218,16 @@ public final class Console implements ConsoleHost {
         }
     }
 
-    /** 电池优化白名单：只在用户点「加入」时经 root 执行（沿用 S3 的实现，绝不静默执行）。 */
+    /** 电池优化白名单：只在用户点「加入」时打开系统设置页（用户自己点允许）。[mika-route D] root 执行已删。 */
     public void joinBatteryWhitelist(final Runnable after) {
-        toast("正在加入电池优化白名单…");
-        com.onesay.assistant.v2.util.Threads.start("console-whitelist", new Runnable() {
-            @Override public void run() {
-                final String msg = com.onesay.assistant.v2.s3.S3Hooks.whitelistByRoot(act);
-                ui(new Runnable() {
-                    @Override public void run() {
-                        toast(msg);
-                        if (after != null) after.run();
-                    }
-                });
-            }
-        });
+        try {
+            act.startActivity(new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:" + act.getPackageName()))
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        } catch (Throwable t) {
+            toast("打不开电池优化设置：" + t.getMessage());
+        }
+        toast("在打开的设置页里把 OneSay 设为「不进行电池优化」");
+        if (after != null) after.run();
     }
 
     public void startWakeService() {
@@ -383,12 +347,12 @@ public final class Console implements ConsoleHost {
         if (!paused) {
             com.onesay.assistant.v2.wake.AssistantPause.set(act, false);
             com.onesay.assistant.v2.wake.WakeService.refreshPauseNotification();
-            toast("已恢复：按键和唤醒词重新响应");
+            toast("已恢复：按键重新响应"); // [mika-route F] 唤醒词已删（KWS 下线）
             if (after != null) after.run();
             return;
         }
         kit.dialog().setTitle("暂停助手？")
-                .setMessage("暂停后唤醒键（含长按记一记）和唤醒词都不响应；灵动岛、定时任务、取件码照常。\n随时打开设置页最上面的总开关恢复。")
+                .setMessage("暂停后唤醒键（含长按记一记）不响应；灵动岛、定时任务、取件码照常。\n随时打开设置页最上面的总开关恢复。")
                 .setPositiveButton("暂停", new android.content.DialogInterface.OnClickListener() {
                     @Override public void onClick(android.content.DialogInterface d, int w) {
                         com.onesay.assistant.v2.wake.AssistantPause.set(act, true);

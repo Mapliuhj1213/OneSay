@@ -4,21 +4,19 @@ import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.junit.runners.Parameterized;
 
-import java.io.File;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
-import java.util.Map;
-import java.util.TreeMap;
 
 import static org.junit.Assert.*;
 
 /**
- * [2026-11-14 已修，原「已知缺陷 P1」] 手机作为被控端时，系统命令（sys_exec）的授权红线只对原文做正则（LinkPolicy.classifyShell 的手机分支、PcRx.PM_APP_OP），
+ * [2026-11-14 已修，原「已知缺陷 P1」] 手机作为被控端时，系统命令（sys_exec）的授权红线只对原文做正则（LinkPolicy.classifyShell 的手机分支），
  * 不像电脑分支那样先 normalizeCommand。shell 会把引号 / 反斜杠去掉再执行，所以 'pm' grant、p''m grant、pm "uninstall" 这类写法
  * 被分成普通 SHELL_EXEC，手机端直接执行（PcRx：phoneLegacy 对 SHELL_EXEC 放行）——绕过「给 App 授权只生成脚本」「远程不能卸载 / 停用 OneSay 自己」两条硬规则。
- * 前提：手机上打开了「接受电脑指令」和「系统命令」（开源版默认都关），且是已配对的电脑发来。
- * 期望（类注释 / PcRxPolicy.sub：「给 App 授权的只生成脚本，不执行」）：这些写法与 pm grant 同样处理。
+ * [mika-route E] sys_exec 入口已删，本测试不再走 PcRx.handle()：只守还活着的那半条——classifyShell 手机分支仍把这些引号拆分写法
+ * 认成 SELF_GRANT，且 decide() 对 SELF_GRANT 只生成脚本（SCRIPT）。grant / self 的区分（只生成脚本 vs 拒绝）原来在 PcRx 的 pm 扫描块里，
+ * 随 sys_exec 一起删了；卸载 OneSay 自己现在由 uninstall_app 的硬规则守（见 ApproveNotBlockPhoneTest）。
  */
 @RunWith(Parameterized.class)
 public class AdvPhoneShellQuoteTest {
@@ -45,22 +43,17 @@ public class AdvPhoneShellQuoteTest {
     }
 
     @Test public void quotedRedLine() {
-        final List<String> ran = new ArrayList<String>();
-        class H implements PcRx.Handler, PcRx.Guard {
-            public boolean enabled(String c) { return true; }
-            public PcLanClient.Result run(String c, Map<String, Object> a) { ran.add(c); return new PcLanClient.Result(true, "ran", null, ""); }
-            public void record(String c, boolean ok, String t) { }
-            public void appFacts(String c, Map<String, Object> a, LinkPolicy.Facts f) {
-                if (PcRxPolicy.str(a, "package").startsWith("com.onesay.assistant")) f.appSelf = true;
-            }
-            public File workspace() { return null; }
-            public String script(String c, Map<String, Object> a, String why) { return "scripts/x.sh"; }
+        // [mika-route E] 入口（sys_exec）已删：守 classifyShell 的归一化 + decide() 的结论，不再走 handle()。
+        // grant 行：给 App 授权 → SELF_GRANT → 只生成脚本；self 行：动 OneSay 自己 → SELF_AUTHORIZE → 直接拒绝。
+        LinkPolicy.Cat cat = LinkPolicy.classifyShell(LinkPolicy.Target.PHONE, cmd);
+        LinkPolicy.Decision d = LinkPolicy.decide(LinkPolicy.Target.PHONE, LinkPolicy.Mode.DEFAULT, cat, new LinkPolicy.Facts());
+        if (kind.equals("grant")) {
+            assertEquals("[" + cmd + "] 引号 / 反斜杠拆分后仍应认成给自己授权", LinkPolicy.Cat.SELF_GRANT, cat);
+            assertEquals("[" + cmd + "] 只生成脚本，不执行", LinkPolicy.Verdict.SCRIPT, d.verdict);
+        } else {
+            assertEquals("[" + cmd + "] 引号 / 反斜杠拆分后仍应认成动自己", LinkPolicy.Cat.SELF_AUTHORIZE, cat);
+            assertEquals("[" + cmd + "] 直接拒绝", LinkPolicy.Verdict.DENY, d.verdict);
+            assertEquals("[" + cmd + "]", LinkPolicy.R_SELF_GRANT_BLOCKED, d.reason);
         }
-        Map<String, Object> a = new TreeMap<String, Object>();
-        a.put("command", cmd);
-        PcLanClient.Result r = PcRx.handle(new H(), PcRxPolicy.SYS_EXEC, a);
-        assertFalse("[" + cmd + "] 被直接执行了（" + LinkPolicy.classifyShell(LinkPolicy.Target.PHONE, cmd) + "）", r.ok);
-        assertTrue(ran.isEmpty());
-        assertEquals(kind.equals("grant") ? LinkPolicy.R_SCRIPT_GENERATED : LinkPolicy.R_SELF_GRANT_BLOCKED, r.data.get("reason"));
     }
 }

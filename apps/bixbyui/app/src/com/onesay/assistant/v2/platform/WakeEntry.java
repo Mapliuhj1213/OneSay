@@ -15,7 +15,7 @@ public interface WakeEntry {
 
     /** 入口收到一次触发后回调宿主（主线程或后台线程均可，宿主自行切线程）。 */
     interface Sink {
-        /** @param source 入口 id；@param kind 短按 / 长按 / 双击等，按入口自定义（如 {@code KeyTrigger.Kind} 的名字） */
+        /** @param source 入口 id；@param kind 短按 / 长按 / 双击等，按入口自定义（如 long / double 等） */
         void onWake(String source, String kind);
     }
 
@@ -36,6 +36,6 @@ public interface WakeEntry {
         private Builtin() {}
 
         public static final List<String> ORDER = Collections.unmodifiableList(Arrays.asList(
-                "wake.key", "wake.kws", "wake.assist", "wake.floating"));
+                "wake.key", "wake.floating")); // [mika-route F] wake.assist 已删（默认助理三件套随 B 批走了）
     }
 }

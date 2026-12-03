@@ -34,8 +34,6 @@ public class KeyWakeTest {
         assertTrue(KeyWake.needsScreenEvents(KeyWake.Trigger.POWER_DOUBLE));
         assertFalse(KeyWake.needsKeyFilter(KeyWake.Trigger.POWER_DOUBLE));
         assertTrue(KeyWake.needsKeyFilter(KeyWake.Trigger.VOLUME_DOWN_LONG));
-        assertFalse(KeyWake.needsScreenEvents(KeyWake.Trigger.RAW_INPUT));
-        assertFalse(KeyWake.needsKeyFilter(KeyWake.Trigger.RAW_INPUT));
     }
 
     @Test public void windowClamped() {
@@ -119,15 +117,6 @@ public class KeyWakeTest {
         lp.onDown(2000);
         assertEquals(LongPressDetector.Result.SHORT, lp.onUp(2200));
         assertFalse(lp.pressed());
-    }
-
-    @Test public void rawDoubleTap() {
-        DoubleTap t = new DoubleTap(600);
-        assertFalse(t.onPress(1000));
-        assertTrue(t.onPress(1350));
-        assertFalse("三连按只算一次", t.onPress(1500));
-        assertFalse(t.onPress(2500));
-        assertFalse(t.onPress(3200));
     }
 
     @Test public void descriptionWarnsAboutCameraAndHasNoVendorName() {

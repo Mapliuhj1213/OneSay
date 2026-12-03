@@ -3,14 +3,12 @@ package com.onesay.assistant.v2.executor.backend;
 import com.onesay.assistant.v2.fastscreen.FsTree;
 
 /**
- * ★ fix/triage-fast：清空后台的纯逻辑部分（JVM 可测）—— 守护模板名、三星最近任务「全部关闭」按钮识别。
+ * ★ fix/triage-fast：清空后台的纯逻辑部分（JVM 可测）—— 三星最近任务「全部关闭」按钮识别。
+ * [mika-route D] 守护模板（bixby-clear-recents）已随守护删除；清后台只剩多任务键 + 助手点按（见 SysActionBackend）。
  */
 public final class RecentsClear {
 
     private RecentsClear() {}
-
-    /** exec 守护 v4.4 内建固定模板（守护执行自己的实现，不带参数）。见 tools/kdaemon/exec_daemon.v4.sh clear_recents。 */
-    public static final String DAEMON_TEMPLATE = "bixby-clear-recents";
 
     /** 三星 One UI / AOSP 最近任务里「全部关闭」按钮的文字（中 / 英 / 韩），逐字相等才算。 */
     static final String[] CLEAR_TEXTS = {"全部关闭", "关闭全部", "全部清除", "清除全部", "全部清理", "清除所有", "关闭所有",

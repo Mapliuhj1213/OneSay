@@ -118,11 +118,7 @@ public final class PcLinkUi {
                 });
             }
         });
-        // ★ fix-1118 SEC M6：旧版明文配对默认不收，要连 0.4.x 电脑端得在这里明确打开
-        host.switchRow(g, "允许旧版明文配对", "只为连电脑端 0.4.x：连接有签名但不加密。电脑端 0.5.0 起用不到，默认关", PcLink.allowPlainV1(act),
-                new ConsoleHost.Toggle() {
-                    @Override public void onToggle(boolean on) { PcLink.setAllowPlainV1(act, on); }
-                });
+        // [mika-route E] 旧版明文配对的开关已删：配对串带指纹才走 TLS，不再有退回明文的路（写路径已删，allowPlainV1() 永远读不到 true）。
         host.footer(root, "手机和电脑要连同一个 Wi-Fi（局域网直连，不经过任何服务器）。配对码等于钥匙，只在自己的设备之间传。"
                 + "「找附近的电脑」要先在电脑上设一个 4 位配对码，手机上输对才配上；码不会发出去，输错 5 次电脑会锁 10 分钟。"
                 + "没配对时这个功能什么都不做、不联网。本机名：" + PcLink.me(act));
@@ -366,7 +362,7 @@ public final class PcLinkUi {
 
         LinearLayout g = host.group(root, "电脑可以让手机做的事");
         final boolean on = PcRxAndroid.rxOn(act);
-        final ConsoleHost.Row[] rows = new ConsoleHost.Row[PcRxPolicy.ALL.length]; // 原来的 8 项 + 加回来的 8 项，每项一个开关，都挂在总开关下
+        final ConsoleHost.Row[] rows = new ConsoleHost.Row[PcRxPolicy.ALL.length]; // [mika-route E] 全部逐项开关（ALL 里有几项就几行：加回来的只剩 6 项，另有白名单同步）
         rxRow = host.switchRow(g, "接受电脑指令", on ? PcRxAndroid.stateText() : "关着：电脑找不到这台手机，下面各项都不生效", on, new ConsoleHost.Toggle() {
             @Override public void onToggle(boolean v) {
                 PcRxAndroid.setRx(act, v);

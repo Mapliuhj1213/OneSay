@@ -27,7 +27,7 @@ import java.util.Set;
  *
  * <h3>安全边界</h3>
  * 只认 {@link #OPS} 里的固定方法，<b>没有任意 shell</b>；参数逐个校验（{@link #validate}）。
- * 连接方身份：LocalSocket 对端 uid 必须等于守护在启动助手时核过签名的那个 uid，助手再按包名核一次证书（{@link #PINNED}）。
+ * 连接方身份：只认 Shizuku 起的助手（uid 2000），助手再按包名核一次证书（{@link #PINNED}）。
  */
 public final class FsProtocol {
 
@@ -45,12 +45,7 @@ public final class FsProtocol {
         return "bixbyui_fs." + pkg;
     }
 
-    /** 进程名（守护用来判断是否已在跑）。 */
-    public static String niceName(String pkg) {
-        return "bixbyui_fs:" + pkg;
-    }
-
-    /** ★ a11y-1118：经 Shizuku 起的助手的进程名（与 root 守护起的 {@link #niceName} 区分开）。 */
+    /** ★ a11y-1118：经 Shizuku 起的助手的进程名。 */
     public static String shizukuNiceName(String pkg) {
         return "onesay_fs:" + pkg;
     }
@@ -59,16 +54,17 @@ public final class FsProtocol {
     public static final int SHELL_UID = 2000;
 
     /**
-     * ★ sec-1123 M3：App 连上读屏助手的抽象 socket 后，反过来核对端身份 —— 助手只会由 root 守护（uid 0）或 Shizuku（shell，uid 2000；
-     * Shizuku 用 root 起的也是 0）拉起。普通 App（uid ≥ 10000）抢先占了这个 socket 名，就拿不到我们发去的点按 / 截图请求和回来的屏幕内容。纯函数。
+     * ★ sec-1123 M3：App 连上读屏助手的抽象 socket 后，反过来核对端身份 —— 助手只会由 Shizuku（shell，uid 2000）
+     * 拉起。[mika-route D] root 守护（uid 0）一档已删。普通 App（uid ≥ 10000）抢先占了这个 socket 名，
+     * 就拿不到我们发去的点按 / 截图请求和回来的屏幕内容。纯函数。
      */
     public static boolean helperPeerOk(int peerUid) {
-        return peerUid == 0 || peerUid == SHELL_UID;
+        return peerUid == SHELL_UID;
     }
 
     /**
      * ★ a11y-1118：没有编译期固定证书时，可不可以用「启动时该包的证书」做指纹：只限经 Shizuku 以 shell 身份起的助手
-     * （进程名正好是 {@link #shizukuNiceName}，uid 2000）。root 守护起的助手（bixbyui_fs:）照旧要编译期固定值。纯函数。
+     * （进程名正好是 {@link #shizukuNiceName}，uid 2000）。纯函数。
      */
     public static boolean launchPinAllowed(String procName, int myUid, String pkg) {
         return myUid == SHELL_UID && isPkg(pkg) && shizukuNiceName(pkg).equals(procName);
@@ -98,14 +94,11 @@ public final class FsProtocol {
         }
     }
 
-    /** 主类（守护模板里写死）。 */
+    /** 主类（Shizuku helper argv 里写死）。 */
     public static final String MAIN_CLASS = "com.onesay.assistant.v2.fastscreen.HelperMain";
 
-    /** 守护固定模板：只用来启动助手（守护自己拼命令，App 只发这一个字面量）。 */
-    public static final String START_TEMPLATE = "bixby-fastscreen-start";
-
     /**
-     * 固定证书指纹（包名 → SHA-256，小写 hex），须与 exec 守护的 BIXBY_EXEC_SIG_REL / BIXBY_EXEC_SIG_DBG 一致。
+     * 固定证书指纹（包名 → SHA-256，小写 hex）。
      * 开源版不内置任何证书：默认为空 = 快速读屏助手拒绝任何连接（fail closed）。
      * 自行签名构建时在 {@link FsPins#PINNED} 填自己的证书指纹。
      */
@@ -151,12 +144,7 @@ public final class FsProtocol {
     public static final String OP_CLICKB = "clickb";
     /** 等界面空闲（无障碍事件驱动，不是固定 sleep）。参数：idleMs timeoutMs。 */
     public static final String OP_IDLE = "idle";
-    /** 导航键观察：开始统计导航栏「返回 / 主页」区域的真人触摸。参数：返回键 l t r b + 主页键 l t r b（屏幕坐标；无障碍里找得到导航键时以它为准）。 */
-    public static final String OP_BACKWATCH = "backwatch";
-    /** 取走「返回」计数（取后清零）。 */
-    public static final String OP_BACKS = "backs";
-    /** 停止观察。 */
-    public static final String OP_BACKWATCH_OFF = "backwatchoff";
+    // [mika-route D] OP_BACKWATCH / OP_BACKS / OP_BACKWATCH_OFF 已删（读 /dev/input 是 root 专属）
     /** 断开 UiAutomation（App 不用读屏时可以主动释放，accessibility_enabled 随之回 0）。 */
     public static final String OP_RELEASE = "release";
     /** 退出助手。 */
@@ -164,7 +152,7 @@ public final class FsProtocol {
 
     public static final Set<String> OPS = Collections.unmodifiableSet(new HashSet<String>(Arrays.asList(
             OP_PING, OP_TREE, OP_XML, OP_SHOT, OP_SHOT_RAW, OP_TAP, OP_CLICK, OP_LONG, OP_SWIPE, OP_SCROLL, OP_KEY,
-            OP_SETTEXT, OP_PASTE, OP_LAUNCH, OP_TOP, OP_CLICKB, OP_IDLE, OP_BACKWATCH, OP_BACKS, OP_BACKWATCH_OFF, OP_RELEASE, OP_QUIT)));
+            OP_SETTEXT, OP_PASTE, OP_LAUNCH, OP_TOP, OP_CLICKB, OP_IDLE, OP_RELEASE, OP_QUIT)));
 
     /** 允许注入的按键：返回 3? 不——HOME=3、BACK=4、ENTER=66、DEL=67、PASTE=279、TAB=61、DPAD 19–22、SEARCH=84、MOVE_END=123、ESCAPE=111。 */
     public static final Set<Integer> KEYS = Collections.unmodifiableSet(new HashSet<Integer>(Arrays.asList(
@@ -245,12 +233,6 @@ public final class FsProtocol {
                 return p.length >= 2 ? range(p[1], 10, 5000) : null;
             }
             if (op.equals(OP_IDLE)) return need(p, 3) ? (range(p[1], 50, 5000) != null ? range(p[1], 50, 5000) : range(p[2], 100, 30000)) : "ARGC";
-            if (op.equals(OP_BACKWATCH)) {
-                if (!need(p, 9)) return "ARGC";
-                if (p.length != 9 && p.length != 13) return "ARGC";   // [exec-1124 B] 手势导航多带右边缘返回带 4 个数
-                for (int i = 1; i < p.length; i++) if (range(p[i], 0, 10000) != null) return range(p[i], 0, 10000);
-                return null;
-            }
             return null;
         } catch (NumberFormatException e) {
             return "NUM";

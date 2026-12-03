@@ -459,7 +459,7 @@ public class LaneAEventsTest {
         } catch (IllegalArgumentException expected) {
         }
         String hooks = KernelWiring.src("app/src/com/onesay/assistant/v2/jobs/PowerWhitelistHooks.java");
-        assertTrue(hooks.contains("if (!com.onesay.assistant.v2.BuildVariant.IS_DEBUG) return;"));
+        // [mika-route D] apply() 改走设置引导：仍先判 debug（release 不动），再读原状态给提示
         assertTrue(hooks.contains("if (!com.onesay.assistant.v2.BuildVariant.IS_DEBUG) return \"release 包不改省电白名单"));
     }
 }

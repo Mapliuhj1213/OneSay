@@ -34,7 +34,7 @@ public final class MikaPlugs {
             EFFECT = "mika.effect", GUARD = "mika.guard", ACTGATE = "mika.actgate", PACING = "mika.pacing", DOSTEPS = "mika.dosteps",
             A11Y = "mika.a11y", LOOPGUARD = "mika.loopguard", EVIDENCE = "mika.evidence", OUTCOME = "mika.outcome",
             STOPSUMMARY = "mika.stopsummary", OUTBOX = "mika.outbox", INTENT = "mika.intent", INBOX = "mika.inbox",
-            APPKB = "mika.appkb", ROOTCMD = "mika.rootcmd", SKILL = "mika.skilllearn";
+            APPKB = "mika.appkb", SKILL = "mika.skilllearn";   // [mika-route D] ROOTCMD（mika.rootcmd）已删：run_command 的 root shell 白名单整功能下线
     /** ★ skill-pack：OneSay 自写的技能包（非 Mika 来源，按 PLUGIN-SPEC 用顶层单词 id）；skillpack.llm = LLM 兜底挑技能（默认关）。 */
     public static final String SKILLPACK = "skillpack", SKILLPACK_LLM = "skillpack.llm";
 
@@ -83,8 +83,6 @@ public final class MikaPlugs {
                 new String[]{C + "run/RunInbox.kt"}));
         r.register(new PlugSpec(APPKB, 1, "App 知识包", "APP.md / SITE.md：开局按相关度注入 ≤ 3 份，深链只放行注入过的", debug, null,
                 new String[]{C + "knowledge/FrontMatter.kt", C + "knowledge/KnowledgeIndex.kt", "core/src/main/resources/knowledge/apps/{wechat,qqmail,android-settings,chrome}/APP.md"}));
-        r.register(new PlugSpec(ROOTCMD, 1, "root 命令白名单", "run_command 改为 root shell 白名单：只读命令直接跑，危险命令拒绝，其余要确认", false, null,
-                new String[]{C + "sandbox (思路)", "core/src/main/resources/prompts/tools/run_command.md"}));
         r.register(new PlugSpec(SKILL, 1, "技能自学（草稿）", "成功任务沉淀为草稿技能（status: draft），只落盘到 debug 目录给人审，不自动启用；release 不写", false, null,
                 new String[]{C + "knowledge/AppKnowledgeLearning.kt (接口形状)"}));
         // ★ skill-pack（OneSay 自写，无上游文件）

@@ -22,7 +22,7 @@ public final class ConsoleStatus {
         public Boolean wakeRunning;
         public boolean micReady;
         public boolean paused;
-        public Boolean rootOk;
+        // [mika-route F] rootOk 字段已删：root 探测随 D 批走了，生产代码不再读它（旧测试里 rootOk=true 的意思是「执行通道就绪」，现用 shizukuOk=true）。
         /** ★ priv-llm：「Shizuku 特权」此刻可用（插件关 = null，不参与判定）。 */
         public Boolean shizukuOk;
         public Boolean llmConfigured;
@@ -31,7 +31,6 @@ public final class ConsoleStatus {
         public Boolean overlayOk;
         public boolean islandEnabled = true;
         public Boolean batteryWhitelisted;
-        public Boolean voiceprint;
         public Boolean micPermission;
         /** r2/p0 P0-2：当前语音识别 Key 就是上次鉴权失败（401 / 403）的那一个（{@code AsrHealth}）；null = 不知道。 */
         public Boolean asrKeyInvalid;
@@ -72,7 +71,7 @@ public final class ConsoleStatus {
 
     public static final class Banner {
         public static final String ACT_WAKE = "wake", ACT_STATUS = "status", ACT_KEY = "key", ACT_OVERLAY = "overlay",
-                ACT_BATTERY = "battery", ACT_VOICEPRINT = "voiceprint",
+                ACT_BATTERY = "battery",
                 /* r2/p0 P0-2 */ ACT_ASR_KEY = "asr_key", ACT_MIC = "mic",
                 /* ★ design-1118 / mz21-perm：首页唯一的权限汇总入口 → 「权限配置」页 */ ACT_PERM = "perm";
         public final String text;
@@ -123,18 +122,19 @@ public final class ConsoleStatus {
     }
 
     /**
-     * ★ priv-llm：开源版里 root 是<b>可选</b>的（大多数手机没有 root）：没有 root 只是提示（灰色「无 Root」，不进提醒条、
-     * 不让首页变「需要处理」）。个人版保持原判定（{@code false} = 没有 root 算严重问题）。
+     * ★ priv-llm：[mika-route F] 开源版里特权通道是<b>可选</b>的（大多数手机没有 root，Mika 路线也不用 root）：
+     * 没有特权通道只是提示（灰色「无 Shizuku」，不进提醒条、不让首页变「需要处理」）。个人版保持原判定
+     * （{@code false} = 没有特权通道算严重问题）。
      */
     public static final boolean ROOT_OPTIONAL = true;
 
-    /** 特权胶囊：root 优先；没有 root 但「Shizuku 特权」可用 → Shizuku（中间档，正常）；都没有 → 开源版提示 / 个人版严重。 */
+    /** 特权胶囊：[mika-route F] 只有 Shizuku 一档（root 档已删）：Shizuku 可用 → 正常；装了没就绪 → 黄；
+     * 测不到（null：插件没开或还没探到）→ 按本文件原则写「未知」，不写灰色「无」——「没有特权通道只是提示」那半条
+     * 在 PermSetup.exec() 的黄项里，不在胶囊里。探测中 → 占位。 */
     public static Pill root(Snapshot s) {
-        if (Boolean.TRUE.equals(s.rootOk)) return new Pill("Root", Level.OK);
         if (Boolean.TRUE.equals(s.shizukuOk)) return new Pill("Shizuku", Level.OK);
-        if (s.rootOk == null) return s.done ? new Pill("Root 未知", Level.UNKNOWN) : pending("Root", null);
         if (Boolean.FALSE.equals(s.shizukuOk)) return new Pill("Shizuku 未就绪", ROOT_OPTIONAL ? Level.WARN : Level.BAD);
-        return ROOT_OPTIONAL ? new Pill("无 Root", Level.OFF) : new Pill("Root 未就绪", Level.BAD);
+        return s.done ? new Pill("Shizuku 未知", Level.UNKNOWN) : pending("Shizuku", null);
     }
 
     public static Pill llm(Snapshot s) {
@@ -142,13 +142,11 @@ public final class ConsoleStatus {
         return s.llmConfigured ? new Pill("主模型", Level.OK) : new Pill("主模型 未配置", Level.WARN);
     }
 
-    /** ★ priv-llm：特权通道一行字（状态页 / 权限页共用）：就绪（root）/ Shizuku 就绪 / 无 Root（可选）/ 未就绪。 */
+    /** ★ priv-llm：特权通道一行字（状态页 / 权限页共用）：Shizuku 就绪 / 未就绪 / 无 Shizuku（可选）/ 检测中。 */
     public static String privilegeText(Snapshot s) {
-        if (Boolean.TRUE.equals(s.rootOk)) return "就绪（root）";
         if (Boolean.TRUE.equals(s.shizukuOk)) return "Shizuku 就绪（中间档）";
-        if (s.rootOk == null) return s.done ? "未知" : "检测中";
         if (Boolean.FALSE.equals(s.shizukuOk)) return "Shizuku 未就绪";
-        return ROOT_OPTIONAL ? "无 Root（可选：开 Shizuku 特权或 root）" : "未就绪";
+        return s.done ? "Shizuku 未知（可选：开 Shizuku 特权）" : "检测中";
     }
 
     public static List<Pill> pills(Snapshot s) {
@@ -171,8 +169,8 @@ public final class ConsoleStatus {
 
     public static List<Banner> allProblems(Snapshot s) {
         List<Banner> out = new ArrayList<Banner>();
-        if (Boolean.FALSE.equals(s.wakeRunning)) out.add(new Banner("唤醒服务没在运行，按键和唤醒词都没反应", "启动", Banner.ACT_WAKE, Level.BAD));
-        if (root(s).level == Level.BAD) out.add(new Banner("执行通道未就绪（没有 root 守护，也没有可用的 Shizuku）", "去配置", Banner.ACT_PERM, Level.BAD));
+        if (Boolean.FALSE.equals(s.wakeRunning)) out.add(new Banner("唤醒服务没在运行，按键都没反应", "启动", Banner.ACT_WAKE, Level.BAD));
+        if (root(s).level == Level.BAD) out.add(new Banner("执行通道未就绪（没有可用的 Shizuku）", "去配置", Banner.ACT_PERM, Level.BAD));
         // r2/p0 P0-2（M27-1）：语音识别 Key / 录音权限 —— 缺任一项，说话就完全用不了
         if (Boolean.FALSE.equals(s.micPermission)) out.add(new Banner("没有录音权限，听不到你说话", "去授权", Banner.ACT_MIC, Level.BAD));
         if (Boolean.FALSE.equals(s.asrConfigured)) {
@@ -183,7 +181,6 @@ public final class ConsoleStatus {
         if (Boolean.FALSE.equals(s.llmConfigured)) out.add(new Banner("还没配主模型 API Key，复杂问题答不了", "去配置", Banner.ACT_KEY, Level.WARN));
         if (s.islandEnabled && Boolean.FALSE.equals(s.overlayOk)) out.add(new Banner("灵动岛缺悬浮窗权限，显示不了", "去授权", Banner.ACT_OVERLAY, Level.WARN));
         if (Boolean.FALSE.equals(s.batteryWhitelisted)) out.add(new Banner("不在电池白名单，熄屏久了定时任务会晚", "加入", Banner.ACT_BATTERY, Level.WARN));
-        if (Boolean.FALSE.equals(s.voiceprint)) out.add(new Banner("还没录声纹，别人说唤醒词也会唤醒", "去录制", Banner.ACT_VOICEPRINT, Level.WARN));
         return out;
     }
 
@@ -191,7 +188,7 @@ public final class ConsoleStatus {
     public static List<Banner> banners(Snapshot s) {
         List<Banner> out = new ArrayList<Banner>();
         if (Boolean.FALSE.equals(s.wakeRunning)) {
-            out.add(new Banner("唤醒服务没在运行，按键和唤醒词都没反应", "启动", Banner.ACT_WAKE, Level.BAD));
+            out.add(new Banner("唤醒服务没在运行，按键都没反应", "启动", Banner.ACT_WAKE, Level.BAD));
             return out;
         }
         Banner p = PermSetup.summary(s);
@@ -209,7 +206,8 @@ public final class ConsoleStatus {
         String voice = voiceBlockers(s);
         if (voice != null) return new Hero("需要处理", voice, Level.BAD);
         if (PermSetup.anyBad(s)) return new Hero("需要处理", "权限未就绪", Level.BAD);
-        if (s.wakeRunning == null || (s.rootOk == null && !Boolean.TRUE.equals(s.shizukuOk))) {
+        // [mika-route D/F] rootOk 字段已删：不拿特权通道当「状态未知」的门
+        if (s.wakeRunning == null) {
             return s.done ? new Hero("状态未知", "有些状态查不到", Level.UNKNOWN) : new Hero("检测中", "正在检查…", Level.UNKNOWN);
         }
         if (wake(s).level == Level.WARN) return new Hero("启动中", "语音引擎启动中", Level.WARN);
@@ -232,9 +230,9 @@ public final class ConsoleStatus {
         return b.toString();
     }
 
-    /** Hero 副标题：怎么唤起（快捷开关 / 按键唤醒 / 唤醒词），记一记开着时提一句。 */
+    /** Hero 副标题：怎么唤起（快捷开关 / 按键唤醒），记一记开着时提一句。[mika-route F] 唤醒词已删。 */
     public static String heroHint(boolean paused, boolean quickNoteOn) {
         if (paused) return "灵动岛、定时任务照常 · 打开右上开关恢复";
-        return quickNoteOn ? "用快捷开关或按键唤醒说话 · 说「记一下」记一记" : "用快捷开关、按键唤醒或你设的唤醒词唤起";
+        return quickNoteOn ? "用快捷开关或按键唤醒说话 · 说「记一下」记一记" : "用快捷开关或按键唤醒说话";
     }
 }

@@ -27,9 +27,8 @@ final class DeviceCapsToggles {
             return true;
         }
         if ("quicknote".equals(id)) {
-            // 同 QuickNotePlugin 主开关：写开关 + 立即同步守护用的长按手势标记
+            // 同 QuickNotePlugin 主开关：写开关
             com.onesay.assistant.v2.kernel.plugins.QuickNotePlugin.SWITCH.set(act, on);
-            com.onesay.assistant.v2.wake.WakeService.syncGestureFlag(act);
             return true;
         }
         if ("imgsave".equals(id)) {

@@ -181,45 +181,37 @@ public class WakeForegroundWiringTest {
 
     // ------------------------------------------------------------------ 拉起方
 
-    @Test public void mainActivityDefersStartForegroundServiceOffOnCreate() throws Exception {
-        String ma = src("app/src/com/onesay/assistant/v2/ui/MainActivity.java");
-        String code = stripCode(ma);
-        String b = body(code, "private void ensureWakeServiceStarted()");
-        assertTrue(b != null);
-        int post = b.indexOf(".post(new Runnable()");
-        int sfs = b.indexOf("startForegroundService(");
-        assertTrue("MainActivity 的 startForegroundService 必须推到 post 之后（不在 onCreate 中途计时）", post >= 0 && sfs > post);
-        // IN-3 照旧：onCreate 里仍调用，且在 mConsole.start() 之前
-        String oc = body(code, "protected void onCreate(Bundle savedInstanceState)");
-        assertTrue(oc.contains("ensureWakeServiceStarted();") && oc.indexOf("ensureWakeServiceStarted();") < oc.indexOf("mConsole.start();"));
+    // [mika-route C] ensureWakeServiceStarted 已删：MainActivity 不再拉起 WakeService，改由 Entries.summonVoice 按需拉起
+    @Test public void mainActivityDoesNotEagerlyStartWakeService() throws Exception {
+        String code = stripCode(src("app/src/com/onesay/assistant/v2/ui/MainActivity.java"));
+        assertFalse(code.contains("ensureWakeServiceStarted"));
+        assertFalse(code.contains("WakeService"));
+        assertFalse(code.contains("startForegroundService("));
     }
 
     /**
      * 开机 / 应用更新（MY_PACKAGE_REPLACED，正是重装后那一刻）：WakeService 必须先于面板服务（S3Scheduler.startRunner →
      * FloatingSheetService）被拉起 —— 两个 onCreate 排在同一条主线程上，11-08 traces 里主线程正卡在 FloatingSheetService.onCreate 的插件初始化。
      */
-    @Test public void bootReceiverStartsWakeServiceBeforePanelService() throws Exception {
+    // [mika-route C] 开机 / 更新分支不再拉起 WakeService（按需拉起）；面板服务仍照旧
+    @Test public void bootReceiverDoesNotStartWakeService() throws Exception {
         String br = stripCode(src("app/src/com/onesay/assistant/v2/ui/BootReceiver.java"));
         int branch = br.indexOf("Intent.ACTION_MY_PACKAGE_REPLACED.equals(action)");
         assertTrue(branch > 0);
         String b = br.substring(branch);
-        int wake = b.indexOf("WakeService.class");
-        int sfs = b.indexOf("startForegroundService(it)");
-        int runner = b.indexOf("S3Scheduler.startRunner(");
-        assertTrue("开机 / 更新分支仍拉起 WakeService", wake > 0 && sfs > wake);
-        assertTrue("S3Scheduler.startRunner（面板服务）必须排在 WakeService 之后", runner > sfs);
+        assertFalse("开机 / 更新分支不再拉起 WakeService", b.contains("WakeService.class"));
+        assertTrue("面板服务仍照旧拉起", b.contains("S3Scheduler.startRunner("));
     }
 
     /** 11-08 OSS traces 的现场：PowerWhitelistHooks.ensure 在服务 onCreate（主线程）里读 prefs → 读 prefs 必须在后台线程里。 */
     @Test public void powerWhitelistEnsureReadsPrefsOffMainThread() throws Exception {
+        // [mika-route D] 改写：ensure() 已是空操作（不再自动加白名单），不读偏好、也不起线程，主线程无阻塞可言
         String code = stripCode(src("app/src/com/onesay/assistant/v2/jobs/PowerWhitelistHooks.java"));
         String b = body(code, "public static void ensure(final Context ctx)");
         assertTrue(b != null);
-        int thread = b.indexOf("Threads.start(");
-        assertTrue("ensure 里要起后台线程", thread > 0);
+        assertFalse("空操作的 ensure 不起线程", b.contains("Threads.start("));
         for (String read : new String[]{"autoOn(", "sp(app)", "getString(", "getBoolean("}) {
-            int r = b.indexOf(read);
-            assertTrue(read + " 只能出现在后台线程里（Threads.start 之后）", r < 0 || r > thread);
+            assertFalse("空操作的 ensure 不读偏好：" + read, b.contains(read));
         }
     }
 }

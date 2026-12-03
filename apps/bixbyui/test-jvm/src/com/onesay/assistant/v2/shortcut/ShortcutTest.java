@@ -402,19 +402,19 @@ public class ShortcutTest {
     @Test public void privilegedActionsGreyedInOssBuildAndByProbe() {
         Capability dnd = ports.lookup("dnd.on"), vol = ports.lookup("volume.media.set"), app = ports.lookup("app.launch");
         assertTrue(ShortcutActions.isPrivileged("dnd.on", dnd));
-        assertTrue("执行器是 root shell 的也算", ShortcutActions.isPrivileged("x.y", vol));
+        assertTrue("执行器是 shell 的也算", ShortcutActions.isPrivileged("x.y", vol));
         assertFalse(ShortcutActions.isPrivileged("app.launch", app));
         assertEquals(ShortcutActions.REASON_PRIVILEGED_OFF, ShortcutActions.unavailableReason("dnd.on", dnd, null, false));
         assertEquals(ShortcutActions.REASON_PRIVILEGED_OFF, ShortcutActions.unavailableReason("volume.media.set", vol, null, false));
         assertNull("非特权动作在开源构建可用", ShortcutActions.unavailableReason("app.launch", app, null, false));
-        // 上机版：探测为没有 root → 置灰写原因；没探过（UNKNOWN）→ 不置灰
-        DeviceProfile noRoot = new DeviceProfile.Builder().sdkInt(28).set(DeviceCap.ROOT, Tri.NO).set(DeviceCap.EXEC_DAEMON, Tri.NO).build();
-        String why = ShortcutActions.unavailableReason("dnd.on", dnd, noRoot, true);
+        // 上机版：探测为没有 Shizuku → 置灰写原因；没探过（UNKNOWN）→ 不置灰
+        DeviceProfile noShizuku = new DeviceProfile.Builder().sdkInt(28).set(DeviceCap.SHIZUKU, Tri.NO).build();
+        String why = ShortcutActions.unavailableReason("dnd.on", dnd, noShizuku, true);
         assertNotNull(why);
-        assertTrue(why, why.contains("root"));
+        assertTrue(why, why.contains("Shizuku"));
         assertNull(ShortcutActions.unavailableReason("dnd.on", dnd, null, true));
-        DeviceProfile rooted = new DeviceProfile.Builder().sdkInt(28).set(DeviceCap.ROOT, Tri.YES).set(DeviceCap.EXEC_DAEMON, Tri.YES).build();
-        assertNull(ShortcutActions.unavailableReason("dnd.on", dnd, rooted, true));
+        DeviceProfile shizuku = new DeviceProfile.Builder().sdkInt(28).set(DeviceCap.SHIZUKU, Tri.YES).build();
+        assertNull(ShortcutActions.unavailableReason("dnd.on", dnd, shizuku, true));
     }
 
     @Test public void missingToolsGreyedWithReason() {

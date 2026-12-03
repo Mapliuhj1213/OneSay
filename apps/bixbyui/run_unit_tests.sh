@@ -33,9 +33,8 @@ for f in "$JDK/javac" "$PLATFORM" "$LIBS/junit-4.13.2.jar" "$LIBS/hamcrest-core-
   [ -e "$f" ] || { echo "MISSING DEP: $f" >&2; exit 1; }
 done
 
-# AgentLoop 调用 vision/screenref/ScreenRefHooks，后者的面板侧挂钩引用
-#   FloatingSheetService → WakeService → sherpa-onnx。javac -implicit 会把它们一并编译，所以**仅编译期**
-#   需要 sherpa 的 Java 层（运行期测试不会加载这些类）。查找顺序与 build_linux.sh 的 VENDOR 一致。
+# AgentLoop 调用 vision/screenref/ScreenRefHooks，后者的面板侧挂钩引用 FloatingSheetService → WakeService。
+#   [mika-route C] sherpa-onnx 已删，不再需要额外的 Java 层。
 # BuildVariant（编译期常量）按构建变体放在 app/variant/<变体>/；单测按 release 口径编译
 #   （debug 一侧的常量由 BuildVariantTest 直接读源文件比对）。
 #LocalDefaults 单测固定用随仓库的空默认值（app/config），结果与本机私有配置无关。
@@ -43,12 +42,6 @@ SRCPATH="$ROOT/app/src:$ROOT/app/variant/release:$ROOT/app/config"
 # OneSay monorepo：共享插件接口与插件
 ONESAY_LIBS="${ONESAY_LIBS:-$ROOT/../../libs}"
 for d in "$ONESAY_LIBS"/plugin-api/src "$ONESAY_LIBS"/plugins/*/src; do [ -d "$d" ] && SRCPATH="$SRCPATH:$d"; done
-SHERPA_CP=""
-for v in "${VENDOR:-}" "$ROOT/vendor" "$ROOT/../bixbyui/vendor" "$TOOLS/bixbyui-vendor"; do
-  [ -n "$v" ] || continue
-  if [ -d "$v/sherpa/java" ]; then SRCPATH="$SRCPATH:$v/sherpa/java"; break; fi
-  if [ -f "$v/sherpa/sherpa-onnx-classes.jar" ]; then SHERPA_CP=":$v/sherpa/sherpa-onnx-classes.jar"; break; fi
-done
 
 if [ -z "${BIXBY_TEST_SKIP_COMPILE:-}" ]; then
 rm -rf "$B"; mkdir -p "$B/prod" "$B/shims" "$B/test"
@@ -56,7 +49,7 @@ rm -rf "$B"; mkdir -p "$B/prod" "$B/shims" "$B/test"
 echo "[1/4] compile production classes (-source 1.7, android-28 bootclasspath)"
 grep -vE '^\s*(#|$)' "$T/prod-classes.txt" | sed "s#^#$ROOT/app/src/#" > "$B/prod-sources.txt"
 "$JDK/javac" -encoding UTF-8 -source 1.7 -target 1.7 -Xlint:-options -nowarn \
-  -bootclasspath "$PLATFORM" -classpath "$PLATFORM:$MAIL$SHERPA_CP" \
+  -bootclasspath "$PLATFORM" -classpath "$PLATFORM:$MAIL" \
   -sourcepath "$SRCPATH" -implicit:class \
   -d "$B/prod" @"$B/prod-sources.txt"
 echo "      $(find "$B/prod" -name '*.class' | wc -l) classes"

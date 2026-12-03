@@ -11,38 +11,10 @@ import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
- * ASR 调度层 —— 决定"这次识别走本地还是走云端"，并负责云端调用的线程与生命周期。
+ * ASR 云端调用层 —— 只走云端识别，并负责云端调用的线程与生命周期。
  *
- * <h3>四种模式</h3>
- * <table border="1">
- *   <tr><th>模式</th><th>行为</th><th>适用</th></tr>
- *   <tr>
- *     <td>{@link Mode#OFFLINE_ONLY}</td>
- *     <td>完全走本地 vosk，云端一次都不碰</td>
- *     <td>离线优先 / 省额度 / 隐私敏感</td>
- *   </tr>
- *   <tr>
- *     <td>{@link Mode#OFFLINE_FIRST_CLOUD_FALLBACK}</td>
- *     <td>本地先跑；本地**识别不出**或**路由不了**时才发云端</td>
- *     <td><b>默认</b>。保持现有秒级响应，只在本地搞不定时用云端补位</td>
- *   </tr>
- *   <tr>
- *     <td>{@link Mode#CLOUD_FIRST_FALLBACK_OFFLINE}</td>
- *     <td>窗一结束就发云端（准确率最高），网络失败/超时才退回本地结果</td>
- *     <td>口音重、本地模型实在不行的场景。<b>代价是每次多 0.5~2 秒延迟</b></td>
- *   </tr>
- *   <tr>
- *     <td>{@link Mode#CLOUD_ONLY}</td>
- *     <td><b>本地 ASR 全屏蔽</b>：不依赖 vosk 文本触发/裁决，断句改由能量门判定，
- *         候选不执行、不显示、失败不降级 —— 识别结果**只认云端**</td>
- *     <td>试"全走云端"的体验 / 本地模型质量确实不行时的极端档。
- *         <b>代价：无实时转写、延迟最高、说话太长会顶到整窗上限</b></td>
- *   </tr>
- * </table>
- *
- * <p>默认选中间那档，是因为它刚好对症"识别率不行"这个痛点：
- * 能本地确认的（打开蓝牙、调亮度）继续秒级执行，本地听岔了就交给云端重判，
- * 而不是把所有指令都拖到云上走一遍。
+ * <p>[mika-route F] 本地 ASR（vosk / sherpa）已随 KWS 一起删：原来的四档调度模式（Mode 枚举）也没有了，
+ * 识别结果只认云端。断句改由能量门判定（说过话 + 静音 1.6s），失败不降级本地（云端拿不回来就是"没听清"终态）。
  *
  * <h3>线程与配额</h3>
  * 云端识别走**单线程池**：语音指令天然是串行的，并发发多个请求既浪费额度
@@ -51,28 +23,6 @@ import java.util.concurrent.atomic.AtomicInteger;
 public final class AsrRouter {
 
     private static final String TAG = "AsrRouter";
-
-    /** 调度模式 */
-    public enum Mode {
-        /** 只用本地 */
-        OFFLINE_ONLY,
-        /** 本地优先，本地搞不定才用云端 */
-        OFFLINE_FIRST_CLOUD_FALLBACK,
-        /** 云端优先，失败降级本地 */
-        CLOUD_FIRST_FALLBACK_OFFLINE,
-        /**
-         * **全走云端** —— 本地 ASR（vosk）逻辑上完全屏蔽。
-         *
-         * <p>与 {@link #CLOUD_FIRST_FALLBACK_OFFLINE} 的三点差异（WakeService 实现）：
-         * <ol>
-         *   <li>断句判据改用**能量门**（说过话+静音1.6s），不依赖 vosk 是否吐字；</li>
-         *   <li>**不设**离线兜底、**不启**竞速计时器 —— 一切等云端裁决，慢就慢；</li>
-         *   <li>失败**不降级**本地（云端拿不回来就是"没听清"终态）。</li>
-         * </ol>
-         * 本地 vosk 文本在链路上被全面封口：不显示（无实时转写）、不执行、不参与判定。
-         */
-        CLOUD_ONLY
-    }
 
     /** 识别结果回调（**在主线程**调用，方便直接碰 UI 与既有链路） */
     public interface Callback {
@@ -135,10 +85,6 @@ public final class AsrRouter {
 
     public AliyunTokenManager tokenManager() {
         return mTokenManager;
-    }
-
-    public Mode getMode() {
-        return mConfig.getMode();
     }
 
     /**

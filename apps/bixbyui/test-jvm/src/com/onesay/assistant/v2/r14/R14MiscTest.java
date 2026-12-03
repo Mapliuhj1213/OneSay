@@ -57,15 +57,16 @@ public class R14MiscTest {
     }
 
     @Test
-    public void r141_kwsPausedDuringWakeSession() throws Exception {
+    public void r141_micLoopPausedDuringWakeSession() throws Exception {
         long now = 100_000;
         assertTrue("捕获窗开着 → 停", com.onesay.assistant.v2.wake.CaptureSessionPolicy.kwsPaused(now, now + 5000, 0));
         assertTrue("关窗后尾巴里 → 停", com.onesay.assistant.v2.wake.CaptureSessionPolicy.kwsPaused(now, 0, now + 1));
         assertFalse("会话外 → 跑", com.onesay.assistant.v2.wake.CaptureSessionPolicy.kwsPaused(now, 0, now));
         assertFalse(com.onesay.assistant.v2.wake.CaptureSessionPolicy.kwsPaused(now, now - 1, now - 1));
         String ws = src("app/src/com/onesay/assistant/v2/wake/WakeService.java");
-        assertTrue("KWS 块受暂停判据控制", ws.contains("if (!kwsPaused && mKws != null && mKwsStream != null) {"));
-        assertTrue("恢复时 reset 流", ws.contains("mKws.reset(mKwsStream); } catch (Throwable ignore) {}"));
+        // [mika-route C] KWS 已删除：暂停判据仍在 micLoop 里控录音（CaptureSessionPolicy.kwsPaused 判据本身保留）
+        assertTrue("暂停判据仍在 micLoop 里", ws.contains("ScreenOffPolicy.micShouldPause("));
+        assertTrue("暂停时停录", ws.contains("pauseMicUntilResumed()"));
         // [ci-1114] 「按下就开始暂停」随 厂商键守护的 down 事件一起移除（开源版按键只有 PRESS），断言删去
         String fv = src("app/src/com/onesay/assistant/v2/ui/FloatingSheetView.java");
         assertTrue("新界面卡片不走 alpha 离屏层", fv.contains("public boolean hasOverlappingRendering() {\n        return !mV2;"));
@@ -132,7 +133,9 @@ public class R14MiscTest {
         assertTrue("开窗冻结底噪", ws.contains("mEnergyGate.armCapture(mArmAt)"));
         assertTrue("续期要人声帧够数", ws.contains("RealtimeAsrPolicy.renewAllowed("));
         assertTrue("ICU 预热", ws.contains("PinyinUtil.prewarm()"));
-        assertTrue("KWS 硬门语义不变", ws.contains("mEnergyGate.hardRecent(now)"));
+        // [mika-route C] KWS 硬门已随 KWS 删除；能量门仍用于断句（micLoop 里 processFrame）
+        assertFalse("KWS 硬门已删", ws.contains("hardRecent"));
+        assertTrue("能量门仍在 micLoop", ws.contains("mEnergyGate.processFrame(buf, read)"));
         String router = src("app/src/com/onesay/assistant/v2/asr/AsrRouter.java");
         assertTrue("热词不在调用方线程上枚举 PackageManager", router.contains("AsrHotwords.get(mContext)") && !router.contains("? AsrHotwords.build(mContext) : hotwords;\n        mExec"));
         String http = src("app/src/com/onesay/assistant/v2/net/HttpClient.java");

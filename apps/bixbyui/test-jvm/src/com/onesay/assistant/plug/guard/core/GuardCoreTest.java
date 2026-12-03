@@ -64,8 +64,9 @@ public class GuardCoreTest {
         assertNull("新状态 = 进展，清掉无进展叫停", g.stop());
     }
 
-    @Test public void cycleOnlyWarns() {
-        OperationGuards g = new OperationGuards(null);
+    /** ★ exec-chain P2：兜圈前两级只提醒，到顶（手机预算 30 步 → 6 圈）就停——以前永远只提醒，T2 就是这么烧掉 45 轮。 */
+    @Test public void cycleStopsAtTopRung() {
+        OperationGuards g = new OperationGuards(30);
         List<OperationGuards.Verdict> vs = new ArrayList<OperationGuards.Verdict>();
         long[] seq = {1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 1, 2};
         int k = 0;
@@ -73,12 +74,29 @@ public class GuardCoreTest {
             g.noteAction();
             vs.addAll(g.frame("f" + (k++), h));
         }
-        boolean cycleWarn = false;
+        boolean cycleWarn = false, cycleStop = false;
         for (OperationGuards.Verdict v : vs) {
-            if (v.code.equals("state_cycle")) cycleWarn = true;
-            if (v.code.equals("state_cycle") || v.code.equals("same_state")) assertFalse(v.stop());
+            if (v.code.equals("state_cycle")) {
+                if (v.stop()) cycleStop = true;
+                else cycleWarn = true;
+            }
+            if (v.code.equals("same_state")) assertFalse(v.stop());
         }
         assertTrue(cycleWarn);
+        assertTrue(cycleStop);
+    }
+
+    /** ★ exec-chain P2：连续 24 个动作没到过新状态也停（手机预算 30 步 → 顶 24）。 */
+    @Test public void noNewStateStopsAtTopRung() {
+        OperationGuards g = new OperationGuards(30);
+        List<OperationGuards.Verdict> vs = new ArrayList<OperationGuards.Verdict>();
+        for (int i = 0; i < 30; i++) {
+            g.noteAction();
+            vs.addAll(g.frame("f" + i, 7L));
+        }
+        boolean stop = false;
+        for (OperationGuards.Verdict v : vs) if (v.code.equals("no_new_state") && v.stop()) stop = true;
+        assertTrue(stop);
     }
 
     @Test public void readLoopAndFailures() {

@@ -107,8 +107,8 @@ public class LaneAMyThingsTest {
         assertTrue(hooks.contains("MyThingsExport.TEMPLATE_ID.equals(r.templateId)") && i > 0);
         String body = hooks.substring(i, hooks.indexOf("static boolean allowed(", i));
         assertTrue("每项取数过权限闸", body.contains("todos(app, g)") && body.contains("mails(g)"));
-        assertTrue("只留历史不打扰", body.contains("ob.worth = 0") && body.contains("\"LOW\""));
-        assertTrue("发不出去走失败", body.contains("e.finish(r, false"));
+        assertTrue("导出已暂停：payload 只算不送，走失败收尾", body.contains("MyThingsExport.payload(t, m, ev") && body.contains("e.finish(r, false"));
+        assertFalse("暂停后不再留 outbox 历史", body.contains("ob.worth = 0") || body.contains("\"LOW\""));
         assertFalse("不把带邮件标题的命令打进日志", body.contains("Log.i(TAG, \"[JOBS] \" + cmd") || body.contains("+ cmd"));
         assertFalse("OneSay 不直写时钟的文件", hooks.contains("com.onesay.clock/files") || hooks.contains("/data/data/com.onesay.clock"));
         String cb = KernelWiring.plugin("CallbackPlugin");

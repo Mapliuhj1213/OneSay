@@ -98,7 +98,7 @@ public final class S3Runner implements com.onesay.assistant.v2.kernel.IslandHost
             com.onesay.assistant.v2.jobs.JobsHooks.recover(app);   // lane-a：被杀时执行中的 Run 恢复为待执行 / 失败
             com.onesay.assistant.v2.jobs.JobsHooks.pumpQueue(app);   // 第 4 项：队列接着跑
             com.onesay.assistant.v2.events.EventHooks.onServiceCreate(app);   // 第 7 项：充电 / Wi‑Fi / 蓝牙事件
-            com.onesay.assistant.v2.jobs.PowerWhitelistHooks.ensure(app);   // 第 7 项：root 省电白名单（只 debug 变体，默认开）
+            com.onesay.assistant.v2.jobs.PowerWhitelistHooks.ensure(app);   // 第 7 项：省电白名单（[mika-route D] 不再自动加，只记日志）
             com.onesay.assistant.v2.notice.NoticeHooks.onServiceCreate(app);   // ★：灵动岛消息提醒（恢复未过期的、拉日程 / 定时邮件）
             r.fireDue("service-create");
         } catch (Throwable t) {

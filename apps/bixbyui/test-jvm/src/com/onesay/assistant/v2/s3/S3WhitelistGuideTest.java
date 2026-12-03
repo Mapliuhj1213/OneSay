@@ -34,8 +34,8 @@ public class S3WhitelistGuideTest {
 
     @Test public void textOnlyNeverRunsRoot() throws Exception {
         String g = src("app/src/com/onesay/assistant/v2/s3/S3WhitelistGuide.java");
-        assertFalse("引导里不能执行 root", g.contains("ShellExecutor") || g.contains("whitelistByRoot(ctx)") || g.contains("deviceidle whitelist +"));
-        assertTrue(S3WhitelistGuide.TEXT.contains("只在你点的时候执行") && S3WhitelistGuide.TEXT.contains("只出现一次"));
+        assertFalse("引导里不能执行 root", g.contains("ShellExecutor") || g.contains("whitelistByRoot") || g.contains("deviceidle whitelist +"));
+        assertTrue(S3WhitelistGuide.TEXT.contains("去设置") && S3WhitelistGuide.TEXT.contains("只出现一次"));
         assertTrue(src("app/src/com/onesay/assistant/v2/s3/S3Hooks.java").contains("S3WhitelistGuide.apply(ctx, cap.sign, true, x.message)"));
         assertTrue("调试可重置", src("app/src/com/onesay/assistant/v2/test/S3TestDriver.java").contains("S3WhitelistGuide.reset(ctx, on)"));
         assertTrue(src("acceptance/device_acceptance.sh").contains("record S3-13 PASS"));

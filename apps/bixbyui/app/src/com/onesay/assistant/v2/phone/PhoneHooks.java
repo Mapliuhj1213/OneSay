@@ -209,6 +209,9 @@ public final class PhoneHooks {
                     for (java.util.Map.Entry<String, String> en : idx.entrySet()) if (!byPkg.containsKey(en.getValue())) byPkg.put(en.getValue(), en.getKey());
                     agent.appLabels = byPkg;
                     SafeLog.i(TAG, "[PHONE] 用户点名的 App：" + g.named());
+                    // ★ exec-chain P3：开局已装核对（点名的应用装没装 + 哪个商店已装），拼进每一轮提示
+                    agent.installedNote = installedNote(g, new com.onesay.assistant.v2.roles.AndroidDeviceSnapshot(app));
+                    SafeLog.i(TAG, "[PHONE] 已装核对：" + agent.installedNote);
                 } catch (Throwable t) {
                     SafeLog.w(TAG, "[PHONE] 点名 App 核对没装上（按改前处理）: " + t);
                 }
@@ -301,6 +304,42 @@ public final class PhoneHooks {
         }
     }
 
+    /**
+     * ★ exec-chain P3：开局已装核对（拼进每一轮提示的最前面）。
+     * 点名的应用：已装 / 没装 / 包名未知；再加三个商店的装没装（没装的应用去已装的商店里搜名字安装，不要猜包名）。
+     * 注意：只认得 KnownApps 常用名表 + 本机已装名字里的名字；既不在表里、又没装的应用（如 OpenCalc）这里认不出来，
+     * 靠 launch 的 app_not_found 类型化失败兜底。
+     */
+    static String installedNote(AppNameMatch.Guard g, com.onesay.assistant.v2.roles.DeviceSnapshot snap) {
+        StringBuilder b = new StringBuilder("已装核对：");
+        boolean first = true;
+        if (g != null && g.named() != null) {
+            for (String n : g.named()) {
+                String pkg = g.namedPkgs != null ? g.namedPkgs.get(n) : null;
+                if (pkg == null) pkg = com.onesay.assistant.v2.roles.KnownApps.pkgOf(n);
+                if (!first) b.append('；');
+                first = false;
+                b.append("「").append(n).append("」");
+                if (pkg == null) b.append("包名未知，没法核对");
+                else if (snap != null && snap.isInstalled(pkg)) b.append("已装");
+                else b.append("没装");
+            }
+        }
+        String[][] stores = {{"Play 商店", "com.android.vending"}, {"Galaxy Store", "com.samsung.android.galaxyapps"}, {"T Store", "com.skp.tstore.startup"}};
+        StringBuilder has = new StringBuilder(), hasNot = new StringBuilder();
+        for (String[] s : stores) {
+            boolean ok = snap != null && snap.isInstalled(s[1]);
+            if (ok) { if (has.length() > 0) has.append('、'); has.append(s[0]); }
+            else { if (hasNot.length() > 0) hasNot.append('、'); hasNot.append(s[0]); }
+        }
+        if (!first) b.append('。');
+        b.append("应用商店：");
+        if (has.length() > 0) b.append(has).append("已装");
+        if (hasNot.length() > 0) b.append(has.length() > 0 ? "，" : "").append(hasNot).append("没装");
+        b.append("。没装的应用去已装的商店里搜名字安装，不要猜包名。");
+        return b.toString();
+    }
+
     /** 没有执行模式时（单测 / 调试）：不暂停、不确认（敏感步骤一律拒绝）。 */
     static PhoneAgent.Host headlessHost() {
         return new PhoneAgent.Host() {
@@ -327,13 +366,17 @@ public final class PhoneHooks {
     }
 
     /** 读屏时顺手把岛上的 App 图标换成当前前台。 */
-    static final class TrackingDriver implements PhoneAgent.MikaDriver, PhoneAgent.LaunchInfo, PhoneAgent.GroundDriver {
+    static final class TrackingDriver implements PhoneAgent.MikaDriver, PhoneAgent.LaunchInfo, PhoneAgent.GroundDriver, PhoneAgent.SettingsOpener {
         @Override public boolean lastLaunchSkipped() {   // [fix-1123-dexec B40]
             return d.lastLaunchSkipped();
         }
 
         @Override public String lastLaunchNote() {   // [exec-1124 C]
             return d.lastLaunchNote();
+        }
+
+        @Override public boolean openSettings(String page) {   // ★ exec-chain P5
+            return d.openSettings(page);
         }
 
         final FastScreenDriver d;

@@ -8,7 +8,6 @@ import com.onesay.assistant.v2.brief.BriefControl;
 import com.onesay.assistant.v2.brief.BriefControl.Cmd;
 import com.onesay.assistant.v2.brief.BriefDetail;
 import com.onesay.assistant.v2.brief.BriefIsland;
-import com.onesay.assistant.v2.brief.BriefRemote;
 import com.onesay.assistant.v2.brief.BriefState;
 import com.onesay.assistant.v2.kernel.KernelWiring;
 
@@ -22,20 +21,11 @@ import java.util.List;
 /** lane-a 第 2 项：4 条简报语音规则、岛上停止发 STOP、DETAIL 展开、播放中按键只停简报。 */
 public class LaneABriefVoiceTest {
 
-    final List<String> sent = new ArrayList<String>();
-
     @Before public void setUp() {
         BriefIsland.resetForTestPublic();
-        BriefRemote.setSinkForTest(new BriefRemote.Sink() {
-            @Override public boolean exec(Context ctx, String cmd) {
-                sent.add(cmd);
-                return true;
-            }
-        });
     }
 
     @After public void tearDown() {
-        BriefRemote.setSinkForTest(null);
         BriefIsland.resetForTestPublic();
     }
 
@@ -67,16 +57,13 @@ public class LaneABriefVoiceTest {
         assertNull("长句不当控制词", p("再播一遍昨天晚上那首很好听的歌给我听听吧", true, true));
     }
 
-    @Test public void amCommandsAreConstantsOnly() {
-        assertEquals("am broadcast -n com.onesay.clock/.V2ControlReceiver -a com.onesay.clock.REPLAY", BriefControl.amCommand(Cmd.REPLAY, -1));
-        assertEquals("am broadcast -n com.onesay.clock/.V2ControlReceiver -a com.onesay.clock.SKIP", BriefControl.amCommand(Cmd.SKIP, 3));
-        assertEquals("am broadcast -n com.onesay.clock/.V2ControlReceiver -a com.onesay.clock.STOP", BriefControl.amCommand(Cmd.STOP, -1));
-        assertEquals("am broadcast -n com.onesay.clock/.V2ControlReceiver -a com.onesay.clock.DETAIL --es index 0", BriefControl.amCommand(Cmd.DETAIL, -1));
-        assertEquals("am broadcast -n com.onesay.clock/.V2ControlReceiver -a com.onesay.clock.DETAIL --es index 9", BriefControl.amCommand(Cmd.DETAIL, 99));
-        for (Cmd c : Cmd.values()) {
-            String s = BriefControl.amCommand(c, 2);
-            assertFalse(s.contains(";") || s.contains("$") || s.contains("`") || s.contains("|"));
-        }
+    @Test public void voiceControlPausedNoAmCommand() throws Exception {
+        // [mika-route D] BriefControl.amCommand（root 广播）已删：语音控制暂停，等伴侣接口；解析本身仍在
+        String c = KernelWiring.src("app/src/com/onesay/assistant/v2/brief/BriefControl.java");
+        assertFalse(c.contains("amCommand"));
+        assertFalse("不再拼 am broadcast 命令（TODO 注释里提及历史不算）", c.contains("\"am broadcast"));
+        assertTrue(c.contains("[mika-route D TODO]"));
+        assertNotNull(BriefControl.parse("再播一遍简报", false, false));
     }
 
     @Test public void activeWindow() {
@@ -99,16 +86,13 @@ public class LaneABriefVoiceTest {
         assertTrue(BriefIsland.isPlayingNow(System.currentTimeMillis()));
         assertFalse("语音唤醒不受影响", BriefIsland.onKeyWake(null, "voice"));
         assertTrue("按键：停简报、不唤醒", BriefIsland.onKeyWake(null, "key-file"));
-        assertEquals(1, sent.size());
-        assertTrue(sent.get(0).endsWith("com.onesay.clock.STOP"));
+        // [mika-route D] 岛上按键只清岛上活动，不再发 STOP 给 v2（v2 侧可能继续播）
         assertTrue("同一次按键从 Activity 通道再到：也吞掉", BriefIsland.onKeyWake(null, "key-activity"));
-        assertEquals("不重复发 STOP", 1, sent.size());
         assertFalse(BriefIsland.isPlayingNow(System.currentTimeMillis()));
     }
 
     @Test public void keyWhenNotPlayingWakesNormally() {
         assertFalse(BriefIsland.onKeyWake(null, "key-file"));
-        assertTrue(sent.isEmpty());
     }
 
     @Test public void detailRequestIsOneShotAndTimed() {
@@ -141,7 +125,8 @@ public class LaneABriefVoiceTest {
 
     @Test public void wiring() {
         String isl = KernelWiring.src("app/src/com/onesay/assistant/v2/brief/BriefIsland.java");
-        assertTrue("岛上停止真的发 STOP", isl.contains("BriefRemote.send(sApp, BriefControl.Cmd.STOP, -1)"));
+        assertFalse("岛上停止不再发 STOP（root 广播已删）", isl.contains("BriefRemote.send"));
+        assertTrue(isl.contains("[mika-route D]"));
         String w = KernelWiring.src("app/src/com/onesay/assistant/v2/wake/WakeService.java");
         // ★ BUG-A1：闸门从 requestWake 挪到所有唤醒的汇合点 requestWakeInternal（详见 wake/BriefKeyGateTest）
         int i = w.indexOf("private synchronized void requestWakeInternal(String source, boolean conversation)");
@@ -152,6 +137,8 @@ public class LaneABriefVoiceTest {
         assertTrue(rcv.contains("BriefIsland.consumeDetailRequest(now)") && rcv.contains("BriefDetail.run("));
         assertTrue("DETAIL 也要过来源校验", rcv.indexOf("verifySource") < rcv.indexOf("BriefDetail.run("));
         String plug = KernelWiring.plugin("BriefPlugin");
-        assertTrue(plug.contains("Invocation l0(") && plug.contains("BriefRemote.send(ctx, p.cmd, p.index)") && plug.contains("markDetailRequested"));
+        assertTrue(plug.contains("Invocation l0(") && plug.contains("markDetailRequested"));
+        assertFalse("插件不再发 root 广播", plug.contains("BriefRemote.send"));
+        assertTrue(plug.contains("已暂停"));
     }
 }

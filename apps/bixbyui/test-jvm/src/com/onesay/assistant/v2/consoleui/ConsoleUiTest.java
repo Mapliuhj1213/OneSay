@@ -56,7 +56,7 @@ public class ConsoleUiTest {
         s.asrConfigured = Boolean.TRUE;
         s.asrKeyInvalid = Boolean.FALSE;
         s.overlayOk = Boolean.TRUE;
-        s.rootOk = Boolean.TRUE;
+        s.shizukuOk = Boolean.TRUE; // [mika-route F] rootOk 字段已删：执行通道就绪 = Shizuku 就绪
         s.llmConfigured = Boolean.TRUE;
         s.appListPermMissing = Boolean.FALSE;
         return s;
@@ -360,8 +360,6 @@ public class ConsoleUiTest {
         assertTrue("快捷开关经跳板 → Entries.fire", src(V2 + "entry/SummonTileService.java").contains("EntryLaunchActivity"));
         assertTrue("小部件经跳板 → Entries.fire", src(V2 + "entry/SummonWidgetProvider.java").contains("EntryLaunchActivity"));
         assertTrue(src(V2 + "entry/EntryLaunchActivity.java").contains("Entries.fire("));
-        assertTrue("默认助理（长按电源）", src(V2 + "assist/OneSaySession.java").contains("Entries.summonVoice("));
-        assertTrue("锁屏助理", src(V2 + "assist/OneSayVoiceInteractionService.java").contains("Entries.summonVoice("));
         assertTrue("首页麦克风", src(V2 + "ui/console/ConsoleHomePage.java").contains("Entries.summonVoice(c.act, \"console-home\")"));
         String fsv = src(V2 + "ui/FloatingSheetView.java");
         assertTrue("阶段一变就判断盖不盖", fsv.contains("lsTrack(t);"));

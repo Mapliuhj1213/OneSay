@@ -33,8 +33,8 @@ public class AdvPcConfirmTest {
                     for (int robot = 0; robot < 2; robot++)
                         out.add(new Object[]{"answer", in + "/" + (allow == 1 ? "allow" : "deny") + "/" + ph + "/" + (robot == 1 ? "robot" : "-")});
         // 标志：{卡上给不给 always, 卡的记住类型, 点的是 always / remember}
-        String[] flags = {"T|pc.shell_exec|always", "T|pc.shell_exec|remember", "T|pc.shell_exec|both", "T|pc.shell_exec|plain", "F|pc.shell_exec|always",
-                "F|pc.shell_exec|remember", "F||remember", "F|made.up.kind|remember", "T||always", "F|pc.url|both", "F|PC.SHELL_EXEC|remember", "F| pc.url|remember"};
+        String[] flags = {"T|pc.url|always", "T|pc.url|remember", "T|pc.url|both", "T|pc.url|plain", "F|pc.url|always",
+                "F|pc.url|remember", "F||remember", "F|made.up.kind|remember", "T||always", "F|pc.url|both", "F|PC.URL|remember", "F| pc.url|remember"};
         for (String f : flags) out.add(new Object[]{"flags", f});
         String[] misc = {"dupOffer", "shortToken", "nullReply", "noUi", "closePc", "closeOtherFrom", "dismissed", "answerTwice", "expireSweep", "timeoutClamp"};
         for (String m : misc) out.add(new Object[]{"misc", m});
@@ -106,7 +106,7 @@ public class AdvPcConfirmTest {
         boolean allow = p[1].equals("allow");
         String phase = p[2];
         boolean robot = p[3].equals("robot");
-        PcConfirm.Card c = offer(true, "pc.shell_exec");
+        PcConfirm.Card c = offer(true, "pc.url");
         assertNotNull(c);
         boolean shown = !phase.equals("notShown"), armed = false;
         if (shown) {

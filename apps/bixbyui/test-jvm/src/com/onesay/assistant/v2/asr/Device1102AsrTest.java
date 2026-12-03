@@ -2,7 +2,6 @@ package com.onesay.assistant.v2.asr;
 
 import static org.junit.Assert.*;
 
-import com.onesay.assistant.v2.wake.MicReentry;
 
 import org.junit.After;
 import org.junit.Test;
@@ -77,11 +76,11 @@ public class Device1102AsrTest {
 
     // ---- 🎤 去抖 ----
 
-    @Test public void micButtonDebounce400ms() {
-        assertFalse("第一次", MicReentry.debounced(0L, 5_000L));
-        assertTrue(MicReentry.debounced(5_000L, 5_000L + 399));
-        assertFalse(MicReentry.debounced(5_000L, 5_000L + 400));
-        assertFalse("时钟回绕不误杀", MicReentry.debounced(5_000L, 4_000L));
+    @Test public void micButtonDebounce400ms() throws Exception {
+        // [mika-route C] MicReentry 已删除，去抖内联在 WakeService.requestContinueInternal（400ms 窗口，时钟回绕靠 now >= mLastWakeReqAt 守）。
+        String ws = src("app/src/com/onesay/assistant/v2/wake/WakeService.java");
+        assertTrue(ws.contains("now - mLastWakeReqAt < 400L"));
+        assertFalse(ws.contains("MicReentry"));
     }
 
     @Test public void wiring() throws Exception {
@@ -89,7 +88,7 @@ public class Device1102AsrTest {
         int cont = ws.indexOf("private synchronized void requestContinueInternal()");
         assertTrue(cont > 0);
         String body = ws.substring(cont, ws.indexOf("mLastWakeReqAt = now;", cont));
-        assertTrue("🎤 续说先去抖", body.contains("MicReentry.debounced(mLastWakeReqAt, now)"));
+        assertTrue("🎤 续说先去抖", body.contains("now - mLastWakeReqAt < 400L"));
         assertTrue("🎤 续说开麦先停 TTS", body.contains("TtsSpeaker.stopAll()"));
         assertTrue("中间结果过回采守卫", ws.contains("AnswerEchoGuard.isEcho(partial, now)"));
         assertTrue("最终结果过回采守卫", ws.contains("AnswerEchoGuard.isEcho(command, SystemClock.elapsedRealtime())"));

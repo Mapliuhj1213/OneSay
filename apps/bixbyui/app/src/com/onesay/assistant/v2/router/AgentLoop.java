@@ -480,7 +480,44 @@ public class AgentLoop {
      * @param priorAttempt 同一句话最近一次失败时试过的步骤（来自负缓存），非空时提示模型换未试过的路径
      */
     public Result run(String query, Callback cb, int maxRounds, String priorAttempt) {
-        mLastTainted = false;   // LOGIC-1：每次 run 重新计
+        if (!tryAcquireRunSlot()) {
+            // ★ P0-8：日志里只记长度，不拼用户原文（R2ReleaseLogPrivacyTest）
+            SafeLog.w(TAG, "[AGENT-LOOP] 已有任务正在执行，本次 run 被拒绝（AgentLoop 单例，同一时间只跑一路）: "
+                    + com.onesay.assistant.v2.util.LogText.len(query));
+            return new Result(null, new ArrayList<Step>(), false, "已有任务正在执行，稍后再试");
+        }
+        try {
+            return runLocked(query, cb, maxRounds, priorAttempt);
+        } finally {
+            releaseRunSlot();
+        }
+    }
+
+    /** ★ P0-8：AgentLoop 单例并发 guard —— 同一时间只跑一路。第二路先等上一路收工（最多 BUSY_WAIT_MS；
+     *  前景新请求取消旧任务后，旧线程正在收尾时通常几百毫秒就让出）；等不到就拒绝并记日志，不让两路同时跑、
+     *  共用确认卡 / 会话记忆 / 污点位。同一线程重入直接拒绝（不等自己）。 */
+    static volatile long BUSY_WAIT_MS = 10_000L;
+    private final java.util.concurrent.atomic.AtomicBoolean mRunning = new java.util.concurrent.atomic.AtomicBoolean(false);
+    private volatile Thread mRunThread;
+
+    private boolean tryAcquireRunSlot() {
+        long deadline = System.currentTimeMillis() + BUSY_WAIT_MS;
+        while (!mRunning.compareAndSet(false, true)) {
+            if (Thread.currentThread() == mRunThread) return false;   // 同一线程重入：不等自己
+            if (System.currentTimeMillis() >= deadline) return false;
+            try { Thread.sleep(100); } catch (InterruptedException e) { Thread.currentThread().interrupt(); return false; }
+        }
+        mRunThread = Thread.currentThread();
+        return true;
+    }
+
+    private void releaseRunSlot() {
+        mRunThread = null;
+        mRunning.set(false);
+    }
+
+    /** run() 拿到独占槽位后才进的本体。 */
+    private Result runLocked(String query, Callback cb, int maxRounds, String priorAttempt) {
         RunState rs = new RunState(mContext, cb instanceof Unattended);
         Result r;
         try {
@@ -499,7 +536,8 @@ public class AgentLoop {
         }
         com.onesay.assistant.v2.mikaplug.LoopPlugs.finished(rs.plugs);
         if (r != null) {
-            r.tainted = mLastTainted;
+            r.tainted = rs.tainted;
+            mLastTainted = rs.tainted;   // ★ P0-8：快照供 lastRunTainted()；跑动中的位在 RunState.tainted
             finishRun(r, rs, cb);
             // [chat-1124] 没做成（失败 / 取消 / 卡住 / 点界面最后一步没成）→ 记下，「再试一次」「你打开错了」接回这个任务重做
             if (!(cb instanceof Unattended) && unfinished(r)) {
@@ -542,6 +580,9 @@ public class AgentLoop {
      * 每次 run 新建，不跨任务。
      */
     static final class RunState {
+        /** ★ P0-8：本任务的 tainted 位（历史 / 屏幕 / 读取 / 远端回执带进不可信内容）—— 以前是实例字段 mLastTainted，
+         *  两路并发时一路的置位会污染另一路的 Result.tainted；现在是每路自己的 RunState，跑完才快照进 mLastTainted。 */
+        boolean tainted;
         final com.onesay.assistant.v2.agent.TodoLedger ledger = new com.onesay.assistant.v2.agent.TodoLedger();
         final java.util.List<String> sources = new java.util.ArrayList<String>();
         int readLeft = com.onesay.assistant.v2.agent.LoopConfig.DEF_READ_TOTAL_CHARS;
@@ -877,7 +918,6 @@ public class AgentLoop {
             final com.onesay.assistant.v2.agent.LoopTools.Offer offer = shopOffer(loopOffer(cb), gateKind);
             if (gateKind != ResearchGate.Kind.NONE) SafeLog.i(TAG, "[AGENT-LOOP] [" + gateKind + "] 购物 / 调研任务：web 工具 " + (offer.web ? "已挂" : "不可用") + "，收工需 ≥" + ResearchGate.MIN_SITES + " 站 + ≥" + ResearchGate.MIN_READS + " 次 web.read");
             com.onesay.assistant.v2.agent.LoopTools.append(tools, offer);
-            com.onesay.assistant.v2.mikaplug.RootCmd.appendSchema(mContext, tools);   // ★ mika-plug（mika.rootcmd，默认关）：run_command 工具
 
             // ---------- 组装消息 ----------
             JSONArray messages = new JSONArray();
@@ -989,7 +1029,7 @@ public class AgentLoop {
             boolean tainted = screenInjected || historyTainted;
             if (screenInjected) SafeLog.i(TAG, "[AGENT-LOOP] 屏幕上下文已注入提示词，本任务全程按 tainted 过闸");
             else if (historyTainted) SafeLog.i(TAG, "[AGENT-LOOP] [LOGIC-1] 会话历史含不可信外部内容，本任务全程按 tainted 过闸");
-            mLastTainted = tainted;
+            rs.tainted = tainted;
             // D3（2026-10-22）：只读数值工具直出。开关关闭 / 原话带条件动作 / 注入了屏幕 → 整个任务都不走直出，
             //   行为与改动前逐字节相同（见 ReadOnlyAnswer 类注释）。
             final boolean directAllowed = ReadOnlyAnswer.isEnabled(mContext) && !screenInjected
@@ -1298,27 +1338,6 @@ public class AgentLoop {
                     boolean gated = false;
                     boolean verified = false;
 
-                    // ★ mika-plug（mika.rootcmd，默认关）：run_command = root shell 白名单（只读直接跑 / 危险拒绝 / 其余问用户）
-                    if (com.onesay.assistant.v2.mikaplug.RootCmd.SIGN.equals(name) && com.onesay.assistant.v2.mikaplug.RootCmd.enabled(mContext)) {
-                        final Callback cbf = cb;
-                        com.onesay.assistant.v2.mikaplug.RootCmd.Asker asker = cb instanceof LoopEvents && !(cb instanceof Unattended)
-                                ? new com.onesay.assistant.v2.mikaplug.RootCmd.Asker() {
-                                    @Override public String ask(String q, java.util.List<String> opts, int sec) {
-                                        try {
-                                            return ((LoopEvents) cbf).askUser("cmd-" + sAskSeq.incrementAndGet(), q, opts, sec);
-                                        } catch (Throwable t) {
-                                            return null;
-                                        }
-                                    }
-                                } : null;
-                        String cobs = com.onesay.assistant.v2.mikaplug.RootCmd.handle(mContext, args, asker, null);
-                        boolean cok = cobs.indexOf("\"ok\":true") >= 0;
-                        if (rs.plugs != null) cobs = rs.plugs.afterTool(name, args, cobs, cok);
-                        appendToolMsg(messages, callId, cobs);
-                        steps.add(new Step(name, args, cobs, cok, false));
-                        SafeLog.i(TAG, "[AGENT-LOOP] 观测(" + name + "): " + truncateForLog(cobs, 600));
-                        continue;
-                    }
                     // ★ arch/agent-loop（B 路）：控制类常驻工具（task.todo / ask_user / end_not_done）在循环内处理，不过闸、不进执行器
                     if (com.onesay.assistant.v2.agent.LoopTools.isControlSign(name)) {
                         String cobs = handleControl(name, args, cb, tb, rs, offer);
@@ -1407,7 +1426,7 @@ public class AgentLoop {
                                     ok = r.ok;
                                     verified = r.verified;
                                     observation = buildObservation(r);
-                                    if (taintsAfter(cap, r)) { tainted = true; mLastTainted = true; }
+                                    if (taintsAfter(cap, r)) { tainted = true; rs.tainted = true; }
                                 }
                                 if (uiAct) {
                                     uiLaunchedThisRound = true;
@@ -1445,7 +1464,7 @@ public class AgentLoop {
                                     ok = r.ok;
                                     verified = r.verified;
                                     observation = buildObservation(r);
-                                    if (taintsAfter(cap, r)) { tainted = true; mLastTainted = true; }
+                                    if (taintsAfter(cap, r)) { tainted = true; rs.tainted = true; }
                                     // 探针挖到/指出的接口立刻加入本轮 tools。
                                     //   旧实现 tools 在循环前一次性导出，模型"看得到工具名却调不了"。
                                     List<Capability> added = com.onesay.assistant.v2.vision.VisionAvailability.filterCandidates(
@@ -1456,7 +1475,6 @@ public class AgentLoop {
                                         tools = mRegistry.exportToolsSchema(candidates);
                                         com.onesay.assistant.v2.kernel.FeatureKernel.get().appendAgentTools(mContext, tools, query);   // [kernel] 重新导出后补回 [screenref] 屏幕工具、[s2] memory.search
                                         com.onesay.assistant.v2.agent.LoopTools.append(tools, offer);   // ★ arch/agent-loop：常驻工具也补回
-                                        com.onesay.assistant.v2.mikaplug.RootCmd.appendSchema(mContext, tools);   // ★ mika-plug（mika.rootcmd，默认关）：run_command 工具
                                         observation = withAddedTools(observation, added);
                                         SafeLog.i(TAG, "[AGENT-LOOP] 新接口已加入本轮工具列表 " + added.size()
                                                 + " 个，工具总数 " + tools.length());
@@ -1465,7 +1483,6 @@ public class AgentLoop {
                                         tools = mRegistry.exportToolsSchema(candidates);
                                         com.onesay.assistant.v2.kernel.FeatureKernel.get().appendAgentTools(mContext, tools, query);
                                         com.onesay.assistant.v2.agent.LoopTools.append(tools, offer);   // [integrate] GUI 展开重新导出后补回常驻工具（web.* / task.todo / ask_user / end_not_done）
-                                        com.onesay.assistant.v2.mikaplug.RootCmd.appendSchema(mContext, tools);   // ★ mika-plug（mika.rootcmd，默认关）：run_command 工具
                                         observation = com.onesay.assistant.v2.agenttools.AgentToolset.withGuiUnfolded(observation, tools);
                                     }
                                 }
@@ -2088,7 +2105,8 @@ public class AgentLoop {
         return sign != null && sign.startsWith("conn.");
     }
 
-    /** 本 AgentLoop 最近一次 run 结束时的污点状态（供宿主把回执记进会话记忆时打 tainted 位，LOGIC-1）。 */
+    /** 本 AgentLoop 最近一次跑完的 run 的污点快照（供宿主把回执记进会话记忆时打 tainted 位，LOGIC-1）——
+     *  只在 run() 收尾时写一次；跑动中的位在 RunState.tainted（★ P0-8：不再是两路共用的实例字段）。 */
     private volatile boolean mLastTainted;
 
     public boolean lastRunTainted() {

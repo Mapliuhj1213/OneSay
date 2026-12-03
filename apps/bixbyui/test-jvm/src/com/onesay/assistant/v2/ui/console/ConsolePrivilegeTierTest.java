@@ -4,7 +4,7 @@ import org.junit.Test;
 
 import static org.junit.Assert.*;
 
-/** priv-llm：开源版没有 root 只是提示；「Shizuku 特权」可用时是正常的中间档。 */
+/** priv-llm：[mika-route F] 开源版没有特权通道只是提示；「Shizuku 特权」可用时是正常的中间档（root 档已删）。 */
 public class ConsolePrivilegeTierTest {
 
     static ConsoleStatus.Snapshot healthy() {
@@ -16,7 +16,6 @@ public class ConsolePrivilegeTierTest {
         s.micPermission = true;
         s.overlayOk = true;
         s.batteryWhitelisted = true;
-        s.voiceprint = true;
         s.done = true;
         return s;
     }
@@ -27,10 +26,10 @@ public class ConsolePrivilegeTierTest {
 
     @Test public void noRootNoShizukuIsOnlyAHint() {
         ConsoleStatus.Snapshot s = healthy();
-        s.rootOk = false;
+        // [mika-route F] rootOk 字段已删：没开 Shizuku 插件（shizukuOk null）= 按原则写「未知」，不进提醒条
         ConsoleStatus.Pill p = ConsoleStatus.root(s);
-        assertEquals("无 Root", p.label);
-        assertEquals(ConsoleStatus.Level.OFF, p.level);
+        assertEquals("Shizuku 未知", p.label);
+        assertEquals(ConsoleStatus.Level.UNKNOWN, p.level);
         assertTrue("不出 Root 提醒条", ConsoleStatus.allProblems(s).isEmpty());
         ConsoleStatus.Hero h = ConsoleStatus.hero(s);
         // ★ design-1118：执行通道是「权限配置」的必须项；开源版没 root 也没 Shizuku = 黄色「待配置」（不变红、不进「需要处理」）
@@ -42,21 +41,18 @@ public class ConsolePrivilegeTierTest {
 
     @Test public void shizukuReadyIsMiddleTierOk() {
         ConsoleStatus.Snapshot s = healthy();
-        s.rootOk = false;
         s.shizukuOk = true;
         ConsoleStatus.Pill p = ConsoleStatus.root(s);
         assertEquals("Shizuku", p.label);
         assertEquals(ConsoleStatus.Level.OK, p.level);
         assertEquals(ConsoleStatus.Level.OK, ConsoleStatus.hero(s).level);
         assertTrue(ConsoleStatus.privilegeText(s).contains("Shizuku"));
-        s.rootOk = null;   // root 探测还没回来，Shizuku 已经可用：不显示「检测中」
         assertEquals("Shizuku", ConsoleStatus.root(s).label);
         assertEquals(ConsoleStatus.Level.OK, ConsoleStatus.hero(s).level);
     }
 
     @Test public void shizukuOnButNotReadyWarnsNotCritical() {
         ConsoleStatus.Snapshot s = healthy();
-        s.rootOk = false;
         s.shizukuOk = false;
         ConsoleStatus.Pill p = ConsoleStatus.root(s);
         assertEquals("Shizuku 未就绪", p.label);
@@ -65,10 +61,10 @@ public class ConsolePrivilegeTierTest {
     }
 
     @Test public void rootWinsWhenPresent() {
+        // [mika-route F] root 档已删：rootOk 字段不存在了；Shizuku 就是特权档（改名前的 rootWinsWhenPresent）
         ConsoleStatus.Snapshot s = healthy();
-        s.rootOk = true;
         s.shizukuOk = true;
-        assertEquals("Root", ConsoleStatus.root(s).label);
+        assertEquals("Shizuku", ConsoleStatus.root(s).label);
         assertEquals(ConsoleStatus.Level.OK, ConsoleStatus.root(s).level);
     }
 
@@ -76,6 +72,6 @@ public class ConsolePrivilegeTierTest {
         ConsoleStatus.Snapshot s = new ConsoleStatus.Snapshot();
         assertEquals(ConsoleStatus.Level.UNKNOWN, ConsoleStatus.root(s).level);
         s.done = true;
-        assertEquals("Root 未知", ConsoleStatus.root(s).label);
+        assertEquals("Shizuku 未知", ConsoleStatus.root(s).label); // [mika-route F] 测不到 = 未知
     }
 }

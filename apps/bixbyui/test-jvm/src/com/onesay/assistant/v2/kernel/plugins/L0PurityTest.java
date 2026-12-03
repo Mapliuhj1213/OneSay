@@ -5,7 +5,6 @@ import static org.junit.Assert.*;
 import android.content.Context;
 
 import com.onesay.assistant.v2.brief.BriefIsland;
-import com.onesay.assistant.v2.brief.BriefRemote;
 import com.onesay.assistant.v2.brief.BriefState;
 import com.onesay.assistant.v2.jobs.JobQueue;
 import com.onesay.assistant.v2.router.IOfflineProbe;
@@ -41,23 +40,15 @@ public class L0PurityTest {
     }
 
     Counting fx;
-    final List<String> sent = new ArrayList<String>();
 
     @Before public void setUp() {
         fx = new Counting();
         CallbackPlugin.sEffects = fx;
         BriefIsland.resetForTestPublic();
-        BriefRemote.setSinkForTest(new BriefRemote.Sink() {
-            @Override public boolean exec(Context ctx, String cmd) {
-                sent.add(cmd);
-                return true;
-            }
-        });
     }
 
     @After public void tearDown() {
         CallbackPlugin.sEffects = CallbackPlugin.REAL;
-        BriefRemote.setSinkForTest(null);
         BriefIsland.resetForTestPublic();
     }
 
@@ -141,16 +132,15 @@ public class L0PurityTest {
     // ------------------------------------------------------------------ 简报语音控制：识别不发广播
 
     @Test public void briefCommandRecognizedManyTimesSentOnce() {
+        // [mika-route D] root 广播已删：识别仍不发广播，执行阶段也不发，只改回话告诉用户已暂停；同一对象仍只认领一次
         BriefIsland.apply(BriefState.parse(BriefState.ACTION, "PLAYING", "durationMs=60000"));
         BriefPlugin bp = new BriefPlugin();
         Invocation inv = null;
         for (int i = 0; i < 4; i++) inv = bp.l0(null, "跳过");
         assertNotNull(inv);
-        assertTrue("识别阶段不发广播", sent.isEmpty());
         assertTrue(BriefPlugin.applyEffect(null, inv));
-        assertEquals(1, sent.size());
+        assertTrue(inv.args.optString("text").contains("已暂停"));
         assertFalse("同一对象不重发", BriefPlugin.applyEffect(null, inv));
-        assertEquals(1, sent.size());
     }
 
     @Test public void briefEndedBetweenRecognizeAndDispatchNoSend() {
@@ -159,7 +149,6 @@ public class L0PurityTest {
         assertNotNull(inv);
         BriefIsland.resetForTestPublic();
         assertFalse(BriefPlugin.applyEffect(null, inv));
-        assertTrue(sent.isEmpty());
     }
 
     // ------------------------------------------------------------------ 源码扫描：所有 L0 实现里没有副作用调用

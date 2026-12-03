@@ -214,11 +214,16 @@ public class Fix1123cPhoneTest {
     }
 
     @Test public void helperUsesTokenWatch() throws Exception {
+        // [mika-route D] 改写：触摸观察（backWatch / sNav / takeBacks / is64）整段已删，返回键紧急接管无 Mika 替代；
+        //   护罩浮层（ExecModeController 的 NavListener）接管路径仍在。NavWatch / NavTouchParser 文件保留（别的测试在用）。
         String h = src("fastscreen/HelperMain.java");
         assertFalse("全局 sWatchOn 已删", h.contains("sWatchOn"));
         assertFalse(h.contains("static void readTouches("));
-        assertTrue(h.contains("sNav.start("));
-        assertTrue(h.contains("NavTouchParser.sizeFor(is64())"));
+        assertFalse("backWatch 已删", h.contains("backWatch") || h.contains("sNav") || h.contains("takeBacks") || h.contains("is64()"));
+        assertTrue(new java.io.File("app/src/com/onesay/assistant/v2/fastscreen/NavWatch.java").exists());
+        assertTrue(new java.io.File("app/src/com/onesay/assistant/v2/fastscreen/NavTouchParser.java").exists());
+        String emc = src("exec/ExecModeController.java");
+        assertTrue("护罩浮层接管仍在", emc.contains("navTakeover"));
     }
 
     // ================================================================== 输入后读回旧提示

@@ -48,7 +48,9 @@ public class Borrow1112WiringTest {
         String fss = app("ui/FloatingSheetService.java");
         assertTrue(fss.contains("TimelineNotes.add(mTimelineNotes)"));
         assertTrue(fss.contains("TimelineNotes.remove(mTimelineNotes)"));
-        assertTrue(app("net/LlmClient.java").contains("maybeFallback(jsonBody, r)"));
+        // ★ P0-3 / P0-7：post 先脱敏再发，备用模型走的也是脱敏后的体
+        assertTrue(app("net/LlmClient.java").contains("redactRequestBody(jsonBody, red)"));
+        assertTrue(app("net/LlmClient.java").contains("maybeFallback(safeBody, r)"));
     }
 
     @Test public void todoVoiceRoutedAndRemindersNoted() throws Exception {

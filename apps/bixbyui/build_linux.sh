@@ -11,7 +11,7 @@
 #   TOOLS     工具根目录          默认 $HOME/onesay-tools
 #   JAVA_HOME JDK                 默认 $TOOLS/jdk
 #   SDK       Android SDK         默认 $TOOLS/android-sdk
-#   VENDOR    sherpa（+mail）     默认 ./vendor（含 sherpa/java 源码时）→ ../bixbyui/vendor → $TOOLS/bixbyui-vendor 重建版
+#   VENDOR    已删：sherpa-onnx（Mika 路线本地唤醒词下线，vendor/sherpa 已删）
 #   （Vosk/JNA 已从构建中移除 —— 代码零引用）
 #   OUT       输出目录            release 默认 ./out-linux（不覆盖 Windows 构建的 ./out）；debug 默认 ./out-debug
 #   KS / KS_PASS / KEY_PASS / KS_PASS_FILE / KEY_PASS_FILE   签名 keystore 与口令
@@ -92,12 +92,6 @@ ZXING="$ROOT/libs/zxing-core-3.5.3.jar"
 # 可选插件「Shizuku 特权」用 Shizuku 官方 API 库（MIT，libs/，见 libs/README-shizuku.md、THIRD_PARTY_NOTICES.md）
 SHIZUKU="$ROOT/libs/shizuku-api-13.1.5.jar"
 
-if [ -z "${VENDOR:-}" ]; then
-  if [ -d "$ROOT/vendor/sherpa/java" ]; then VENDOR="$ROOT/vendor"
-  elif [ -d "$ROOT/../bixbyui/vendor" ]; then VENDOR="$(cd "$ROOT/../bixbyui/vendor" && pwd)"
-  else VENDOR="$TOOLS/bixbyui-vendor"; fi
-fi
-
 # aapt2 / zipalign：按主机架构挑选（build-tools 30.0.3 的 Linux 原生二进制只有 x86_64）
 case "$(uname -m)" in
   x86_64|amd64) AAPT2="$BT/aapt2"; ZIPALIGN="$BT/zipalign" ;;
@@ -105,22 +99,12 @@ case "$(uname -m)" in
                 ZIPALIGN="${ZIPALIGN:-$TOOLS/native-aarch64/build-tools/zipalign}" ;;
 esac
 
-# sherpa-onnx Java 层：原工程用源码（$VENDOR/sherpa/java）；重建版只有从旧产物中恢复的 .class（打成 jar）
-SHERPA_SRC="$VENDOR/sherpa/java"
-SHERPA_JAR="$VENDOR/sherpa/sherpa-onnx-classes.jar"
-
 for f in "$AAPT2" "$ZIPALIGN" "$JDK/javac" "$JDK/jar" "$JDK/java" "$PLATFORM" "$BT/lib/d8.jar" "$BT/lib/apksigner.jar" \
-         "$MAIL1" "$MAIL2" "$ZXING" "$SHIZUKU" \
-         "$VENDOR/sherpa/jniLibs/arm64-v8a/libsherpa-onnx-jni.so" "$VENDOR/sherpa/jniLibs/arm64-v8a/libonnxruntime.so"; do
+         "$MAIL1" "$MAIL2" "$ZXING" "$SHIZUKU"; do
   [ -e "$f" ] || { echo "MISSING DEP: $f" >&2; exit 1; }
 done
-if [ ! -d "$SHERPA_SRC" ] && [ ! -f "$SHERPA_JAR" ]; then
-  echo "MISSING DEP: $SHERPA_SRC (或 $SHERPA_JAR)" >&2; exit 1
-fi
-
 echo "== JDK: $("$JDK/java" -version 2>&1 | head -1)"
 echo "== aapt2: $AAPT2"
-echo "== VENDOR: $VENDOR"
 echo "== OUT: $OUT"
 TEST_RECEIVER_OPEN="${TEST_RECEIVER_OPEN:-0}"
 if [ "$DEBUG" = "1" ]; then VARIANT="debug"; else VARIANT="release"; fi
@@ -191,14 +175,14 @@ else
   if grep -q "com.onesay.assistant.v2.test.TestRunReceiver" "$MANIFEST"; then echo "release Manifest 仍含 TestRunReceiver" >&2; exit 1; fi
 fi
 # assets：release 不带只给 debug / 开发者用的文件——
-#   test_cmd.wav 只有 test/TestRunReceiver（release 不编译）读；kws_keywords.README.txt 是词表说明文档，运行期没人读。
+#   test_cmd.wav 只有 test/TestRunReceiver（release 不编译）读。
 #   test_wake.wav 保留（控制台「开发者」页「播放测试音频」在 release 也有）。debug 包照旧带全部 assets。
 ASSETS_DIR="$ROOT/app/assets"
 if [ "$DEBUG" != "1" ]; then
   ASSETS_DIR="$OUT/assets"
   mkdir -p "$ASSETS_DIR"
   cp -p "$ROOT/app/assets/"* "$ASSETS_DIR/"
-  rm -f "$ASSETS_DIR/test_cmd.wav" "$ASSETS_DIR/kws_keywords.README.txt"
+  rm -f "$ASSETS_DIR/test_cmd.wav"
 fi
 LINK_VARIANT=()
 if [ "$DEBUG" = "1" ]; then
@@ -223,13 +207,6 @@ SRC_DIRS=("$ROOT/app/src" "$OUT/gen")
 ONESAY_LIBS="${ONESAY_LIBS:-$ROOT/../../libs}"
 for d in "$ONESAY_LIBS"/plugin-api/src "$ONESAY_LIBS"/plugins/*/src; do [ -d "$d" ] && SRC_DIRS+=("$d"); done
 CP="$PLATFORM:$MAIL1:$MAIL2:$ZXING:$SHIZUKU"
-SHERPA_DEX_INPUT=()
-if [ -d "$SHERPA_SRC" ]; then
-  SRC_DIRS+=("$SHERPA_SRC")
-else
-  CP="$CP:$SHERPA_JAR"
-  SHERPA_DEX_INPUT=("$SHERPA_JAR")   # 源码缺失时，sherpa 的 .class 作为独立输入并入主 dex（与源码编译结果等价）
-fi
 if [ "$DEBUG" = "1" ]; then
   find "${SRC_DIRS[@]}" -name "*.java" > "$OUT/sources.txt"
 else
@@ -295,18 +272,12 @@ if grep -qa 'Lcom/onesay/assistant/v2/BuildVariant;' "$OUT/dex/classes.dex"; the
   echo "classes.dex 在运行期引用了 BuildVariant（app/variant/*/BuildVariant 只允许放编译期常量）" >&2; exit 1
 fi
 
-# [4b/8] 已删除：vosk + jna → classes2.dex。全工程无任何 org.vosk / com.sun.jna 引用，
-#        sherpa-onnx 的 Java 层也不依赖 JNA（System.loadLibrary 直接加载 libsherpa-onnx-jni.so）。
+# [4b/8] 已删除：vosk + jna → classes2.dex。全工程无任何 org.vosk / com.sun.jna 引用。
 
 echo "[5/8] pack          (classes.dex + native libs -> apk)"
 mkdir -p "$OUT/jni/lib/arm64-v8a"
 cp "$OUT/base.apk" "$OUT/unsigned.apk"
 ( cd "$OUT" && "$JDK/jar" uf unsigned.apk -C dex classes.dex )
-cp "$VENDOR/sherpa/jniLibs/arm64-v8a/libsherpa-onnx-jni.so" "$OUT/jni/lib/arm64-v8a/"
-cp "$VENDOR/sherpa/jniLibs/arm64-v8a/libonnxruntime.so" "$OUT/jni/lib/arm64-v8a/"
-( cd "$OUT" && "$JDK/jar" uf unsigned.apk \
-    -C jni lib/arm64-v8a/libsherpa-onnx-jni.so \
-    -C jni lib/arm64-v8a/libonnxruntime.so )
 
 echo "[6/8] zipalign"
 "$ZIPALIGN" -f -p 4 "$OUT/unsigned.apk" "$OUT/aligned.apk"

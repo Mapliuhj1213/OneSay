@@ -44,7 +44,6 @@ final class AboutPage extends Console.BuiltPage {
         // ★ settings-diag-1124：「浅色外观」只留在「基础设置 › 外观」，「设备能力与功能」只留在「高级 › 设备能力与执行后端」（这里不再各放一份）
 
         LinearLayout os = k.group(col, "开源组件");
-        k.valueRow(os, "sherpa-onnx", "离线唤醒词 / 声纹", "Apache-2.0", ConsoleHost.TONE_MUTED);
         k.valueRow(os, "JavaMail for Android", "邮箱 IMAP（android-mail / activation 1.6.5）", "见项目许可", ConsoleHost.TONE_MUTED);
         k.valueRow(os, "Mika", "部分移植自 Mika：读屏 / 动作 / 守卫 / 证据 / App 知识（Copyright 2026 wangzan101，NOTICE.txt）", "Apache-2.0", ConsoleHost.TONE_MUTED);   // ★ mika-plug
         k.valueRow(os, "phongent", "多设备执行端协议与部分改写（mylea1/phongent，基于 Mika）", "Apache-2.0", ConsoleHost.TONE_MUTED);

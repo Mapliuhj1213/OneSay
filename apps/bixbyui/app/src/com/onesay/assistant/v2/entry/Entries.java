@@ -14,7 +14,6 @@ import com.onesay.assistant.v2.platform.DeviceProfile;
 import com.onesay.assistant.v2.platform.Tri;
 import com.onesay.assistant.v2.ui.FloatingSheetService;
 import com.onesay.assistant.v2.wake.WakeService;
-import com.onesay.assistant.v2.wake.WakeWordSettings;
 import com.onesay.plugin.api.entry.EntryEnv;
 import com.onesay.plugin.api.entry.EntryRegistry;
 import com.onesay.plugin.api.entry.EntryTrigger;
@@ -26,7 +25,7 @@ import java.util.Arrays;
  * 宿主侧：把 {@link EntryRegistry} 接到 Android。
  *
  * <ul>
- *   <li>开关存在 prefs {@code onesay_entries}（本地唤醒词的开关仍是 {@link WakeWordSettings}，两边是同一个值）；</li>
+ *   <li>开关存在 prefs {@code onesay_entries}；</li>
  *   <li>SYSTEM 入口关掉时停用对应 Manifest 组件（快捷开关 / 小部件 / 公开 Intent），快捷方式用 ShortcutManager 停用；</li>
  *   <li>唤起：语音 → 拉起 WakeService 并 {@code requestWake(source)}；文字 → 只打开悬浮面板。</li>
  * </ul>
@@ -152,7 +151,7 @@ public final class Entries {
         return false;
     }
 
-    /** prefs 存储；本地唤醒词映射到 {@link WakeWordSettings}（原开关，默认关）。 */
+    /** prefs 存储。 */
     static final class PrefsStore implements EntryRegistry.Store {
         final Context app;
         PrefsStore(Context app) { this.app = app; }
@@ -160,13 +159,11 @@ public final class Entries {
         SharedPreferences sp() { return app.getSharedPreferences(PREFS, Context.MODE_PRIVATE); }
 
         @Override public Boolean get(String id) {
-            if (BuiltinEntries.WAKE_WORD.equals(id)) return WakeWordSettings.isEnabled(app);
             SharedPreferences p = sp();
             return p.contains(id) ? p.getBoolean(id, false) : null;
         }
 
         @Override public void put(String id, boolean on) {
-            if (BuiltinEntries.WAKE_WORD.equals(id)) { WakeWordSettings.setEnabled(app, on); return; }
             sp().edit().putBoolean(id, on).apply();
         }
     }

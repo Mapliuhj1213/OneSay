@@ -51,7 +51,7 @@ public class EntryRegistryTest {
         List<String> ids = new ArrayList<String>();
         for (EntryTrigger t : EntryRegistry.all()) ids.add(t.id());
         assertEquals(java.util.Arrays.asList(BuiltinEntries.ASSISTANT, BuiltinEntries.QS_TILE, BuiltinEntries.WIDGET,
-                BuiltinEntries.SHORTCUT, BuiltinEntries.WAKE_WORD, BuiltinEntries.INTENT, BuiltinEntries.KEY_WAKE), ids);
+                BuiltinEntries.SHORTCUT, BuiltinEntries.INTENT, BuiltinEntries.KEY_WAKE), ids);
     }
 
     @Test public void defaults_micListenersAndPublicIntentOff() {
@@ -59,7 +59,6 @@ public class EntryRegistryTest {
         assertTrue(EntryRegistry.isEnabled(BuiltinEntries.QS_TILE));
         assertTrue(EntryRegistry.isEnabled(BuiltinEntries.WIDGET));
         assertTrue(EntryRegistry.isEnabled(BuiltinEntries.SHORTCUT));
-        assertFalse("唤醒词常驻开麦，默认关", EntryRegistry.isEnabled(BuiltinEntries.WAKE_WORD));
         assertFalse("任何 App 都能发的公开 Intent 默认关", EntryRegistry.isEnabled(BuiltinEntries.INTENT));
         assertFalse("按键唤醒默认关", EntryRegistry.isEnabled(BuiltinEntries.KEY_WAKE));
     }
@@ -84,13 +83,13 @@ public class EntryRegistryTest {
         assertEquals(EntryTrigger.Tri.NO, EntryRegistry.availability(BuiltinEntries.SHORTCUT));   // 需要 25
         assertEquals(EntryTrigger.Tri.YES, EntryRegistry.availability(BuiltinEntries.QS_TILE));
         assertNotNull(EntryRegistry.get(BuiltinEntries.SHORTCUT).unavailableReason(env));
-        // 唤醒词：MIC + ARM64
-        assertEquals(EntryTrigger.Tri.UNKNOWN, EntryRegistry.availability(BuiltinEntries.WAKE_WORD));
-        env.caps.put("MIC", EntryTrigger.Tri.YES); env.caps.put("ARM64", EntryTrigger.Tri.YES);
-        assertEquals(EntryTrigger.Tri.YES, EntryRegistry.availability(BuiltinEntries.WAKE_WORD));
-        env.caps.put("MIC", EntryTrigger.Tri.NO);
-        assertEquals(EntryTrigger.Tri.NO, EntryRegistry.availability(BuiltinEntries.WAKE_WORD));
-        assertTrue(EntryRegistry.get(BuiltinEntries.WAKE_WORD).unavailableReason(env).contains("MIC"));
+        // 按键唤醒：ACCESSIBILITY
+        assertEquals(EntryTrigger.Tri.UNKNOWN, EntryRegistry.availability(BuiltinEntries.KEY_WAKE));
+        env.caps.put("ACCESSIBILITY", EntryTrigger.Tri.YES);
+        assertEquals(EntryTrigger.Tri.YES, EntryRegistry.availability(BuiltinEntries.KEY_WAKE));
+        env.caps.put("ACCESSIBILITY", EntryTrigger.Tri.NO);
+        assertEquals(EntryTrigger.Tri.NO, EntryRegistry.availability(BuiltinEntries.KEY_WAKE));
+        assertTrue(EntryRegistry.get(BuiltinEntries.KEY_WAKE).unavailableReason(env).contains("ACCESSIBILITY"));
     }
 
     @Test public void keyWake_needsAccessibility_andIsOptIn() {
@@ -147,12 +146,7 @@ public class EntryRegistryTest {
 
     @Test public void manifest_declaresEntriesSafely() throws Exception {
         String m = rd("app/AndroidManifest.xml");
-        // 默认助理三件套
-        assertTrue(m.contains("android.service.voice.VoiceInteractionService"));
-        assertTrue(m.contains("com.onesay.assistant.v2.assist.OneSaySessionService"));
-        assertTrue(m.contains("android.speech.RecognitionService"));
-        String vi = rd("app/res/xml/onesay_voice_interaction.xml");
-        assertTrue(vi.contains("sessionService") && vi.contains("recognitionService") && vi.contains("supportsAssist=\"true\""));
+        // [mika-route B] 默认助理三件套（VoiceInteractionService/SessionService/RecognitionService）已删。
         // 公开 Intent：危险级权限 + 默认停用
         int i = m.indexOf("com.onesay.assistant.v2.entry.SummonActivity");
         String block = m.substring(i, m.indexOf("</activity>", i));

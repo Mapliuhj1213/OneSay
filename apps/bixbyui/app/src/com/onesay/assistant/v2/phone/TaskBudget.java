@@ -122,7 +122,7 @@ public final class TaskBudget {
             return Verdict.HARD_STOP;
         }
         if (mSameAction >= REPEAT_LIMIT) {
-            reason = "同一个动作连做了 " + mSameAction + " 次，界面都没变化";
+            reason = "已安全停止：同一个动作连做了 " + mSameAction + " 次，界面都没变化";
             return Verdict.STUCK;
         }
         int n = mSigs.size();
@@ -131,7 +131,7 @@ public final class TaskBudget {
             String last = mSigs.get(n - 1);
             for (int i = n - 1 - NO_PROGRESS_TURNS; i < n - 1; i++) same &= mSigs.get(i).equals(last);
             if (same) {
-                reason = "连续 " + NO_PROGRESS_TURNS + " 轮界面没有任何变化";
+                reason = "已安全停止：连续 " + NO_PROGRESS_TURNS + " 轮界面没有任何变化";
                 return Verdict.STUCK;
             }
         }

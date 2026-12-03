@@ -23,7 +23,6 @@ public final class BuiltinEntries {
     public static final String QS_TILE = "entry.qs_tile";
     public static final String WIDGET = "entry.widget";
     public static final String SHORTCUT = "entry.shortcut";
-    public static final String WAKE_WORD = "entry.wake_word";
     public static final String INTENT = "entry.intent";
     /** 按键唤醒（Key wake）：双击电源键 / 长按音量键 / 原始按键事件，托管在无障碍服务里，默认关。见 {@link com.onesay.assistant.v2.entry.keywake.KeyWake}。 */
     public static final String KEY_WAKE = "entry.key_wake";
@@ -113,8 +112,6 @@ public final class BuiltinEntries {
                 EntryTrigger.Kind.SYSTEM, true, 21, null, sw));
         l.add(new Simple(SHORTCUT, "桌面快捷方式", "长按 OneSay 图标 › 「语音唤起」（可拖到桌面）",
                 EntryTrigger.Kind.SYSTEM, true, 25, null, sw));
-        l.add(new Simple(WAKE_WORD, "本地唤醒词", "常驻监听你自己填写的唤醒词（需另行下载模型，见 README）",
-                EntryTrigger.Kind.LISTENER, false, 24, new String[]{"MIC", "ARM64"}, null));
         // ★ settings-diag-1124：界面上只说大白话；技术细节（action / 权限名）在 README「如何接入自定义入口」和本类常量里
         l.add(new Simple(INTENT, "外部 App 唤起",
                 "允许别的 App 叫出 OneSay；对方还得先拿到你的授权。默认关，开发者接入方法见 README",

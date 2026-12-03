@@ -27,11 +27,11 @@ public class R2DebugOnlyGateTest {
           + "roles/RoleHooks:debugCandidates s1/S1Hooks:debugCircle s1/S1Hooks:debugClearPickup s1/S1Hooks:debugClip "
           + "s1/S1Hooks:debugCollapse s1/S1Hooks:debugGeom s1/S1Hooks:debugInjectSms s1/S1Hooks:debugIsland "
           + "s1/S1Hooks:debugIslandDemo s2/S2Clock:setOffsetMs s2/S2Hooks:selfTestEngine summary/SummaryHooks:debugChip "
-          + "wake/WakeService:daemonV8Seen notice/IslandSmartHooks:injectPrivacy notice/IslandSmartHooks:probePrivacy").split(" ");
+          + "notice/IslandSmartHooks:injectPrivacy notice/IslandSmartHooks:probePrivacy").split(" ");
 
     @Test public void everyDebugOnlyMethodStartsWithVariantGate() throws Exception {
         String root = System.getProperty("bixby.root", ".");
-        assertEquals(33, METHODS.length);   // integrate：+ IslandSmartHooks 两个 debug 注入
+        assertEquals(32, METHODS.length);   // integrate：+ IslandSmartHooks 两个 debug 注入；[mika-route C] daemonV8Seen 已删
         for (String p : METHODS) {
             String f = "app/src/com/onesay/assistant/v2/" + p.split(":")[0] + ".java";
             String m = p.split(":")[1];

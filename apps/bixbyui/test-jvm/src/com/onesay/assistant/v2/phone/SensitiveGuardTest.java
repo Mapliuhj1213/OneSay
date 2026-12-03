@@ -104,6 +104,47 @@ public class SensitiveGuardTest {
         assertNull(SensitiveGuard.check(k, u));
     }
 
+    // ★ P0-1：type + enter / 单独 key enter 不再绕过确认（搜索框除外）
+    @Test public void typeEnterAsksUnlessSearchBox() {
+        UiTree u = FakeScreens.screen("p", "a").edit("说点什么", "comment_input").edit("搜索", "search_box").ui(null);
+        PhonePlan.Step s = new PhonePlan.Step();
+        s.op = "type";
+        s.id = u.findText("说点什么").id;
+        s.enter = true;
+        assertNotNull("聊天框 type+enter = 回车发送", SensitiveGuard.check(s, u));
+        s.id = u.findText("搜索").id;
+        assertNull("搜索框 type+enter = 查东西", SensitiveGuard.check(s, u));
+        s.id = u.findText("说点什么").id;
+        s.enter = false;
+        assertNull("不带回车的 type 照旧不问", SensitiveGuard.check(s, u));
+    }
+
+    @Test public void keyEnterAsksWhenFocusInChatInput() {
+        UiTree u = FakeScreens.screen("p", "a").edit("说点什么", "comment_input").ui(null);
+        u.findText("说点什么").focused = true;
+        PhonePlan.Step k = new PhonePlan.Step();
+        k.op = "key";
+        k.key = "enter";
+        assertNotNull("焦点在聊天框里按回车 = 可能发送", SensitiveGuard.check(k, u));
+        UiTree s2 = FakeScreens.screen("p", "a").edit("搜索", "search_box").ui(null);
+        s2.findText("搜索").focused = true;
+        assertNull("焦点在搜索框里按回车 = 查东西", SensitiveGuard.check(k, s2));
+    }
+
+    // ★ P0-2：长标签 + 非 Button 类付款按钮（可点的 TextView）不能再靠「超长当导航」逃掉
+    @Test public void longPayLabelOnClickableNonButtonTriggers() {
+        UiTree u = FakeScreens.screen("p", "a")
+                .node("android.widget.TextView", "确认支付 ¥299 立即购买", "neutral_view", FakeScreens.C)
+                .ui(null);
+        assertNotNull("可点的长付款标签要拦", tap(u, "确认支付 ¥299 立即购买"));
+        // 对照：不可点的同一段文字仍是说明文字，不拦
+        UiTree u2 = FakeScreens.screen("p", "a").text("确认支付 ¥299 立即购买").ui(null);
+        assertNull(tap(u2, "确认支付 ¥299 立即购买"));
+        // 对照：可点的导航收尾（「支付管理」）照旧不拦
+        UiTree u3 = FakeScreens.screen("p", "a").row("支付管理", null).ui(null);
+        assertNull(tap(u3, "支付管理"));
+    }
+
     @Test public void longPressOnCommitTriggers() {
         UiTree u = FakeScreens.screen("p", "a").button("删除").ui(null);
         PhonePlan.Step s = new PhonePlan.Step();
@@ -141,8 +182,9 @@ public class SensitiveGuardTest {
         assertNotNull(tapNode("androidx.appcompat.widget.AppCompatButton", "删除帐户与全部数据", "", FakeScreens.C));
         // 可点 Button 但没有提交动词：不拦
         assertNull(tapNode("android.widget.Button", "WLAN 与网络设置", "", FakeScreens.C));
-        // 同样的文字，不是 Button（设置列表行 / TextView）：仍按导航放行
-        assertNull(tapNode("android.widget.TextView", "确认并立即支付这一笔订单", "", FakeScreens.C));
+        // ★ P0-2：同样的长付款文字，可点的 TextView 也要拦（以前只拦 Button 类，TextView / ViewGroup 靠「超长当导航」逃掉）
+        assertNotNull(tapNode("android.widget.TextView", "确认并立即支付这一笔订单", "", FakeScreens.C));
+        // 名词收尾（「恢复出厂设置」以「设置」收尾）仍是导航，照旧放行
         assertNull(tapNode("android.widget.LinearLayout", "恢复出厂设置", "", FakeScreens.C));
         // 不可点的 Button 类：按导航放行
         assertNull(tapNode("android.widget.Button", "恢复出厂设置", "", 0));

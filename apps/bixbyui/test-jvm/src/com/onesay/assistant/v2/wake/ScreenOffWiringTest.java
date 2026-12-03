@@ -64,32 +64,28 @@ public class ScreenOffWiringTest {
         int read = loop.indexOf("mAudioRecord.read(");
         assertTrue("暂停判定在 read 之前", pause > 0 && pause < read);
         assertTrue(loop.contains("pauseMicUntilResumed()"));
-        assertTrue(loop.contains("mScreenPolicy.onFrame(now, buf, read)"));
-        assertTrue(loop.contains("replayPrerollIntoKws(buf, read, now)"));
-        assertTrue(loop.contains("feedKwsChunk(buf, read, now)"));
-        assertFalse("KWS 喂入只剩 feedKwsChunk 一处", loop.contains("mKwsStream.acceptWaveform"));
-        // 门在 KWS 会话暂停判定之内：唤醒会话期间仍完全不跑（R14.1 行为不变）
-        int kwsPausedIf = loop.indexOf("if (!kwsPaused && mKws != null && mKwsStream != null)");
-        assertTrue(kwsPausedIf > 0 && kwsPausedIf < loop.indexOf("mScreenPolicy.onFrame"));
+        // [mika-route C] KWS 已删除：息屏前置门 onFrame 只为喂 KWS，不再调用；预滚只进 KeyPreRoll；能量门断句仍在
+        assertFalse("KWS 喂入已删", loop.contains("feedKwsChunk") || loop.contains("mKwsStream") || loop.contains("mScreenPolicy.onFrame"));
+        assertTrue("预滚进 KeyPreRoll", loop.contains("mPreRoll.offer(buf, read, now)"));
+        assertTrue("能量门断句仍在", loop.contains("mEnergyGate.processFrame(buf, read)"));
         String pm = body(WS, "private boolean pauseMicUntilResumed()");
         assertTrue(pm.contains(".stop()"));
         assertTrue(pm.contains("updateWakeLock(\"mic-paused\")"));
         assertTrue(pm.contains("startRecording()"));
         assertTrue(pm.contains("updateWakeLock(\"mic-resumed\")"));
-        assertTrue("恢复后旧音频不进预滚", pm.contains("mWakeRollingBuf.clear()"));
     }
 
-    @Test public void prerollReplayResetsStreamFirst() {
-        String r = body(WS, "private void replayPrerollIntoKws(");
-        assertTrue(r.indexOf("mKws.reset(mKwsStream)") < r.indexOf("snapshotLast("));
-        assertTrue(r.contains("if (feedKwsChunk(chunk, n, now)) break;"));
-        String f = body(WS, "private boolean feedKwsChunk(");
-        assertTrue(f.contains("mKwsStream.acceptWaveform(fBuf, 16000)"));
-        assertTrue(f.contains("hit = true;"));
+    // [mika-route C] replayPrerollIntoKws / feedKwsChunk 已随 KWS 删除；预滚只剩 KeyPreRoll 一路
+    @Test public void prerollGoesToKeyPreRoll() {
+        String loop = body(WS, "private void micLoop()");
+        assertTrue(loop.contains("mPreRoll.offer(buf, read, now)"));
+        assertTrue(WS.contains("private void armKeyPreRoll()"));
+        assertFalse("KWS 预滚回放已删", WS.contains("replayPrerollIntoKws"));
+        assertFalse("KWS 喂帧已删", WS.contains("feedKwsChunk"));
     }
 
-    @Test public void enrollmentAndConsoleWakeThePauseWaiter() {
-        assertTrue(body(WS, "private boolean beginVpRecording()").contains("wakePauseWaiter()"));
+    // [mika-route C] 声纹注册（beginVpRecording）已随 KWS 删除；只剩控制台刷新唤醒暂停等待器
+    @Test public void consoleWakesThePauseWaiter() {
         assertTrue(body(WS, "public static void refreshPauseNotification()").contains("onPauseChanged(\"console\")"));
     }
 

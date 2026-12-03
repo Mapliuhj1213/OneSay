@@ -11,7 +11,7 @@ import android.util.Log;
  *   <li>只出现<b>一次</b>：第一次成功新建定时任务 / 提醒（s3.task.add / s3.task.add_confirm）时，如果 App 还不在白名单，
  *       就在回执后面附一段引导，告诉用户去控制台「功能与权限 › 电池优化白名单」点「加入」（R12 新路径）；</li>
  *   <li>已经在白名单 → 不打扰，直接记为已引导；</li>
- *   <li><b>绝不静默执行 root</b>：这里只给文字，加白名单仍然只在用户点控制台按钮时执行（{@link S3Hooks#whitelistByRoot}）。</li>
+ *   <li><b>绝不静默执行</b>：这里只给文字，加白名单在用户点控制台按钮后打开系统设置页、由用户自己点允许（[mika-route D] root 执行已删）。</li>
  * </ul>
  * 记录在 {@code bixby_s3} 的 {@code wl_guide_shown}；调试可用 {@code --es s3 set --es kv wlguide=0} 重置。
  */
@@ -23,7 +23,7 @@ public final class S3WhitelistGuide {
     public static final String KEY_SHOWN = "wl_guide_shown";
 
     public static final String TEXT = "\n\n第一次建定时任务的小提示：熄屏久了系统会推迟后台闹钟，定时任务可能晚到。"
-            + "想准点，打开 OneSay 控制台 →「功能与权限」→「电池优化白名单」点「加入」（用 root，只在你点的时候执行）。这条提示只出现一次。";
+            + "想准点，打开 OneSay 控制台 →「功能与权限」→「电池优化白名单」点「去设置」，在系统设置页里把 OneSay 设为「不进行电池优化」。这条提示只出现一次。";
 
     /** 纯函数：这次要不要附引导。 */
     public static boolean shouldShow(String sign, boolean ok, boolean alreadyShown, boolean whitelisted) {

@@ -47,7 +47,7 @@ public final class S1Hooks {
         try {
             WindowManager wm = (WindowManager) svc.getSystemService(Context.WINDOW_SERVICE);
             sIsland = new IslandController(svc, wm);
-            FullscreenPolicy.sShell = new com.onesay.assistant.v2.executor.ShellExecutor(svc);   // [island v3] 全屏检测 root 兜底
+            // [mika-route D] FullscreenPolicy.sShell 全屏检测 root 兜底已删：sShell 保持 null，read() 返回 UNAVAILABLE
             sCircle = new RegionSelectController(svc, wm);
             sIsland.start();
             com.onesay.assistant.v2.kernel.FeatureKernel.get().attachIsland(sIsland);   // 第 4 阶段（D-3a）：插件经内核往岛上放活动

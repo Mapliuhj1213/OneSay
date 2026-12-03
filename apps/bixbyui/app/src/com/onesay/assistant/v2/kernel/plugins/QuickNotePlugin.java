@@ -84,7 +84,6 @@ public final class QuickNotePlugin extends FeaturePlugin {
                 new com.onesay.assistant.v2.kernel.ConsoleHost.Toggle() {
                     @Override public void onToggle(boolean on) {
                         SWITCH.set(act, on);
-                        com.onesay.assistant.v2.wake.WakeService.syncGestureFlag(act);   // 改完立即同步守护用的手势标记
                         for (com.onesay.assistant.v2.kernel.ConsoleHost.Row r : subs) r.setEnabled(on && !killed);
                     }
                 });

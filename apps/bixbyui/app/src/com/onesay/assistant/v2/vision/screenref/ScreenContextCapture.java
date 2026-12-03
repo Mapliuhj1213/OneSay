@@ -4,7 +4,6 @@ import android.content.Context;
 import android.os.SystemClock;
 import android.util.Log;
 
-import com.onesay.assistant.v2.executor.ShellExecutor;
 import com.onesay.assistant.v2.vision.ScreenVisionEngine;
 
 import java.io.ByteArrayOutputStream;
@@ -187,38 +186,10 @@ public final class ScreenContextCapture {
                     + (sc.error != null ? " note=" + sc.error : ""));
             return sc;
         }
-        // 界面树（可能含聊天 / 验证码文字）先放私有目录，root 写完 chown + restorecon；拿不到才用外部缓存
-        File dir = com.onesay.assistant.v2.util.PrivateScratch.dir(app, "screenref");
-        boolean priv = dir != null;
-        if (dir == null) {
-            try {
-                dir = app.getExternalCacheDir();
-            } catch (Throwable ignored) {
-            }
-        }
-        if (dir == null) dir = app.getCacheDir();
-        File out = new File(dir, "sr_ui.xml");
-        String p = out.getAbsolutePath();
-        String fix = fixCmd(p, dir.getAbsolutePath());
-        // 2026-10-25 exec 守护 v4（fix-root.md §3「识屏」）：不再发复合脚本，拆成两条单命令；界面树文件由 App 先建好
-        //   （替代 rm -f），root 的 uiautomator 原地写，属主 / 标签仍是 App 的；读不了才退回 fix（复合脚本，v4 下需 allow_raw）。
-        //   原来的 timeout 不在 v4 白名单里，去掉了：单条上限由守护（10 s）和 ScreenRefHooks 的看门狗兜。
-        //   lowPriority 仍发 nice -n 10 前缀（v4 目前同样不认 nice，与 --compressed 一起列为守护侧缺口，见 INTEGRATION.md）。
-        com.onesay.assistant.v2.util.PrivateScratch.prepare(out);
-        ShellExecutor sh = new ShellExecutor(app);
-        ShellExecutor.ShellResponse resp = sh.execute(ACTIVITY_CMD);
-        if (resp != null && !resp.isDown) {
-            sh.execute(dumpCmd(p, lowPriority));
-            if (com.onesay.assistant.v2.util.PrivateScratch.needsFixup(out)) sh.execute(fix);
-        }
-        String xml = readAndDelete(out);
+        // [mika-route D] root 回退已删（dumpsys activity + uiautomator dump）：助手不可用时不再采集，按 SRC_NONE 返回
         long cost = SystemClock.elapsedRealtime() - t0;
-        ScreenContext sc = ScreenContext.fromDump(xml, app.getPackageName(), resp != null ? resp.output : null,
-                System.currentTimeMillis(), TimeZone.getDefault(), cost);
-        if (resp != null && resp.isDown) {
-            sc = new ScreenContext(sc.pkg, sc.activity, ScreenContext.SRC_NONE, sc.capturedAtMs, cost, null, null, null,
-                    "root 守护离线", true, 0);
-        }
+        ScreenContext sc = new ScreenContext(null, null, ScreenContext.SRC_NONE, System.currentTimeMillis(), cost, null, null, null,
+                "读屏助手不可用（Mika 路线无 root 回退）", true, 0);
         Log.i(TAG, "[CAPTURE] 完成 " + cost + "ms source=" + sc.source + " app=" + sc.pkg + "/" + sc.activity
                 + " texts=" + sc.texts.size() + " entities=" + sc.entities.size() + " redacted=" + sc.redacted
                 + (sc.error != null ? " note=" + sc.error : ""));

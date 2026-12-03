@@ -419,4 +419,47 @@ public class ScreenCoreTest {
         }, 0));
         assertTrue(c3.t >= ChangeWait.CAP_MS);
     }
+
+    /** ★ exec-chain P9/B4：550ms 树还没变 → 备用探针只跑一次；跑完树变了就判变了。 */
+    @Test public void changeWaitFallbackRunsOnceAt550ms() {
+        final FakeClock c = new FakeClock();
+        final int[] runs = {0};
+        boolean no = ChangeWait.awaitStableChange(c, new ChangeWait.Quiet() {
+            @Override public long quietForMs() {
+                return Long.MAX_VALUE;
+            }
+        }, new ChangeWait.TreeChanged() {
+            @Override public boolean changed() {
+                return false;
+            }
+        }, 0, new ChangeWait.Fallback() {
+            @Override public boolean run() {
+                runs[0]++;
+                return true;
+            }
+        }, 550);
+        assertFalse(no);
+        assertEquals(1, runs[0]);
+        assertTrue(c.t >= ChangeWait.CAP_MS && c.t <= ChangeWait.CAP_MS + ChangeWait.POLL_MS);
+
+        // 备用探针跑完、树变了 → 判变了，探针还是只跑一次
+        final FakeClock c2 = new FakeClock();
+        final int[] runs2 = {0};
+        boolean ch = ChangeWait.awaitStableChange(c2, new ChangeWait.Quiet() {
+            @Override public long quietForMs() {
+                return Long.MAX_VALUE;
+            }
+        }, new ChangeWait.TreeChanged() {
+            @Override public boolean changed() {
+                return c2.t >= 800;
+            }
+        }, 0, new ChangeWait.Fallback() {
+            @Override public boolean run() {
+                runs2[0]++;
+                return true;
+            }
+        }, 550);
+        assertTrue(ch);
+        assertEquals(1, runs2[0]);
+    }
 }

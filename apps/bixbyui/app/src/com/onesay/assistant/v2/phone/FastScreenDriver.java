@@ -30,7 +30,7 @@ import java.util.concurrent.TimeUnit;
  *   <li>滚动优先无障碍 SCROLL_FORWARD/BACKWARD；没有可滚动节点才注入滑动（滑动路径整条开孔）。</li>
  * </ul>
  */
-public final class FastScreenDriver implements PhoneAgent.LaunchInfo, PhoneAgent.MikaDriver, PhoneAgent.GroundDriver {
+public final class FastScreenDriver implements PhoneAgent.LaunchInfo, PhoneAgent.MikaDriver, PhoneAgent.GroundDriver, PhoneAgent.SettingsOpener {
 
     private static final String TAG = "PhoneAgent";
 
@@ -42,6 +42,10 @@ public final class FastScreenDriver implements PhoneAgent.LaunchInfo, PhoneAgent
     public int observes, a11yClicks, injectedTaps, setTexts, pastes;
     /** ★ mika-plug 统计：祖先点击、核对后的输入、粘贴后还原剪贴板、ChangeWait 次数。 */
     public int boundsClicks, verifiedTypes, clipRestores, changeWaits;
+    /** ★ exec-chain P9/B4：上一步动作的种类 + 点按落点（ChangeWait 550ms 备用探针只给点按步补点）。 */
+    private String mLastAction = "";
+    private int mLastTapX = -1, mLastTapY = -1;
+    private String mLastTapName = "", mLastTapRid = "";
     /** ★ mika-plug：执行层插件（null = 全关，行为与改前一致）。 */
     private volatile MikaExec mMika;
     public long observeMsTotal, observeMsMax;
@@ -96,12 +100,12 @@ public final class FastScreenDriver implements PhoneAgent.LaunchInfo, PhoneAgent
         boolean helperOk = FastScreen.enabled(mApp) && observeOk();
         boolean connected = !killed && com.onesay.assistant.v2.a11y.A11yBackend.awaitConnected(mApp, helperOk ? 0 : 1500);
         boolean inSettings = com.onesay.assistant.v2.a11y.A11yBackend.enabledInSettings(mApp);
-        boolean root = helperOk && mFs.rootHelper();
-        com.onesay.assistant.v2.a11y.A11yState.Choice c = com.onesay.assistant.v2.a11y.A11yState.choose(helperOk, root, connected, inSettings, killed, mFs.lastError());
+        // [mika-route D] root 助手已删：只剩 Shizuku 助手 + 无障碍两档
+        com.onesay.assistant.v2.a11y.A11yState.Choice c = com.onesay.assistant.v2.a11y.A11yState.choose(helperOk, connected, inSettings, killed, mFs.lastError());
         mA11yFallback = c.backend == com.onesay.assistant.v2.a11y.A11yState.Backend.A11Y;
         mRoute = c.route;
         mA11yKilled = killed;
-        SafeLog.i(TAG, "[PHONE] 读屏后端：" + c.backend + " 路线=" + c.route + " helper=" + helperOk + (root ? "(root)" : "") + " a11y=" + connected + " inSettings=" + inSettings
+        SafeLog.i(TAG, "[PHONE] 读屏后端：" + c.backend + " 路线=" + c.route + " helper=" + helperOk + " a11y=" + connected + " inSettings=" + inSettings
                 + (killed ? " killed" : "") + (helperOk ? "" : " helperErr=" + mFs.lastError()));
         return c;
     }
@@ -208,6 +212,16 @@ public final class FastScreenDriver implements PhoneAgent.LaunchInfo, PhoneAgent
             return null;
         }
         UiTree u = mx != null && mx.f.screen ? mx.build(t, ids, mW, mH) : UiTree.from(t, ids, mW, mH);   // ★ mika-plug：Mika 元素表
+        // ★ exec-chain P9/B5：读到 0/1 个元素时分不清是「App 真不给」还是「读的时候界面正好在换」→ 再读一次比指纹
+        if (u.els.size() <= 1) {
+            FsTree t2 = readTreeOnce(mx);
+            if (t2 != null) {
+                UiTree u2 = mx != null && mx.f.screen ? mx.build(t2, ids, mW, mH) : UiTree.from(t2, ids, mW, mH);
+                u.changedDuringRead = !u2.signature().equals(u.signature());
+                if (u.changedDuringRead)
+                    SafeLog.i(TAG, "[PHONE] 读屏时界面在变（changedDuringRead）：元素=" + u.els.size() + "→" + u2.els.size() + " pkg=" + u.pkg);
+            }
+        }
         SafeLog.i(TAG, "[PHONE] 读屏 " + ms + "ms（助手内 " + t.ms + "ms）pkg=" + u.pkg + " 元素=" + u.els.size() + " 质量=" + u.quality()
                 + (u.ime ? " ime" : "") + (t.hidden > 0 ? " 跳过看不见=" + t.hidden : ""));
         ShieldOverlay shNow = mShield;   // [exec-1124 B] 执行模式下读到的明显过少：记一条，方便查是不是被盖住了
@@ -256,6 +270,24 @@ public final class FastScreenDriver implements PhoneAgent.LaunchInfo, PhoneAgent
     private FsTree readB2() {
         com.onesay.assistant.v2.a11y.A11yBackend b2 = com.onesay.assistant.v2.a11y.A11yBackend.instance();
         return b2 == null ? null : b2.readTree(1500);
+    }
+
+    /** ★ exec-chain P9/B5：按 observe() 同一套后端再读一次树（只给 changedDuringRead 用；读不到返回 null）。 */
+    private FsTree readTreeOnce(MikaExec mx) {
+        try {
+            if (a11yLead() || b2Ready()) {
+                FsTree t = a11yLead() && lead() != null ? com.onesay.assistant.v2.a11y.A11yBackend.call(new com.onesay.assistant.v2.a11y.RebindWait.Op<com.onesay.assistant.v2.a11y.A11yBackend, FsTree>() {
+                    @Override public FsTree run(com.onesay.assistant.v2.a11y.A11yBackend b) {
+                        return b.readTree(1500);
+                    }
+                }, com.onesay.assistant.v2.a11y.RebindWait.MAX_WAIT_MS) : readB2();
+                if (t != null) return t;
+                if (mA11yFallback) return null;
+            }
+            return mx != null && mx.f.screen ? mFs.tree(mx.f.allWindows) : mFs.tree();
+        } catch (Throwable ignored) {
+            return null;
+        }
     }
 
     /** [fix-1123-dexec B7] 助手读屏不完整、改用无障碍读屏救回来的次数。 */
@@ -330,6 +362,7 @@ public final class FastScreenDriver implements PhoneAgent.LaunchInfo, PhoneAgent
 
     @Override public boolean tap(final UiTree.El e) {
         if (e == null || dead("tap")) return false;
+        noteAction("tap", e);
         com.onesay.assistant.v2.pclink.PcConfirm.noteRobotInput();   // approve-not-block：机器人在点，这一会儿确认卡上的触摸不算真人
         if (a11yLead() || (mk(1) && mLastB2)) return tapA11yVerified(e);   // ★ plan-1118；[exec-1124 C] 两者都在时也走降级链（节点 → 手势 → 注入）
         if (mk(1)) {   // ★ mika-plug（mika.actchain）：节点或 ≤8 层可点祖先 ACTION_CLICK → （B1 无手势）→ 注入
@@ -375,6 +408,7 @@ public final class FastScreenDriver implements PhoneAgent.LaunchInfo, PhoneAgent
 
     @Override public boolean longPress(UiTree.El e, int ms) {
         if (e == null || dead("longPress")) return false;
+        noteAction("long", e);
         ShieldOverlay sh = mShield;
         if (sh != null) sh.openHole(new Rect(e.cx() - 32, e.cy() - 32, e.cx() + 32, e.cy() + 32));
         try {
@@ -396,6 +430,7 @@ public final class FastScreenDriver implements PhoneAgent.LaunchInfo, PhoneAgent
 
     @Override public String type(UiTree.El e, String text) {
         if (dead("type")) return null;
+        noteAction("type", e);
         if (mk(1)) return typeVerified(e, text);
         int x = e == null ? 0 : e.cx(), y = e == null ? 0 : e.cy();
         String r = setTextAny(x, y, text);
@@ -594,6 +629,7 @@ public final class FastScreenDriver implements PhoneAgent.LaunchInfo, PhoneAgent
 
     @Override public boolean scroll(UiTree.El e, int dir) {
         if (dead("scroll")) return false;
+        noteAction("scroll", e);
         if (mk(1)) {   // ★ mika-plug：ref 所在的可滚祖先（助手按落点找最深可滚节点）→ 屏中线滑动
             String r = com.onesay.assistant.plug.action.core.ActionChain.scroll(port(), e == null ? -1 : e.src, e == null ? null : new int[]{e.l, e.t, e.r, e.b}, dir, mW, mH);
             return com.onesay.assistant.plug.action.core.ActionChain.SCROLLED.equals(r) || com.onesay.assistant.plug.action.core.ActionChain.SWIPED.equals(r);
@@ -615,6 +651,7 @@ public final class FastScreenDriver implements PhoneAgent.LaunchInfo, PhoneAgent
 
     @Override public boolean swipe(int x1, int y1, int x2, int y2, int ms) {
         if (dead("swipe")) return false;
+        noteAction("swipe", null);
         com.onesay.assistant.v2.pclink.PcConfirm.noteRobotInput();
         ShieldOverlay sh = mShield;
         if (sh != null) sh.openHole(new Rect(Math.min(x1, x2) - 48, Math.min(y1, y2) - 48, Math.max(x1, x2) + 48, Math.max(y1, y2) + 48));
@@ -642,6 +679,7 @@ public final class FastScreenDriver implements PhoneAgent.LaunchInfo, PhoneAgent
      */
     @Override public boolean key(String key) {
         if (dead("key")) return false;
+        noteAction("key", null);
         com.onesay.assistant.v2.a11y.A11yBackend a = usableA11y();   // ★ plan-1118：兜底模式跨重绑间隙
         for (String step : ActionRoute.key(route(), a != null, key)) {
             if (ActionRoute.A11Y_GLOBAL.equals(step)) {
@@ -683,6 +721,7 @@ public final class FastScreenDriver implements PhoneAgent.LaunchInfo, PhoneAgent
 
     @Override public boolean launch(String pkg) {
         if (dead("launch")) return false;
+        noteAction("launch", null);
         mLaunchSkipped = false;
         String fg = foregroundPkg();
         if (StateFirst.skipLaunch(fg, pkg)) {   // [fix-1123-dexec B40] 已经在前台：不重新拉起（拉起可能把它带回首页），从当前页面接着做
@@ -691,6 +730,16 @@ public final class FastScreenDriver implements PhoneAgent.LaunchInfo, PhoneAgent
             return true;
         }
         mLaunchNote = null;
+        // ★ exec-chain P3：先核对装没装——没装就直接给类型化失败原因，别让模型在后面猜（T3：OpenCalc 没装，launch 悄悄 false）
+        try {
+            mApp.getPackageManager().getApplicationInfo(pkg, 0);
+        } catch (android.content.pm.PackageManager.NameNotFoundException e) {
+            mLaunchNote = "app_not_found：手机上没装 " + label(pkg) + "（" + pkg + "），先查已装应用列表，装了再打开";
+            SafeLog.w(TAG, "[PHONE] 打开 " + pkg + " 失败：没装");
+            return false;
+        } catch (Throwable t) {
+            SafeLog.w(TAG, "[PHONE] 查 " + pkg + " 装没装时出错：" + t);
+        }
         boolean started = false;
         try {
             Intent it = mApp.getPackageManager().getLaunchIntentForPackage(pkg);
@@ -703,9 +752,15 @@ public final class FastScreenDriver implements PhoneAgent.LaunchInfo, PhoneAgent
             SafeLog.w(TAG, "[PHONE] 启动 " + pkg + " 失败，改走助手: " + t);
         }
         if (!started) {
-            if (mA11yFallback) return false;   // ★ a11y-1118
+            if (mA11yFallback) {
+                mLaunchNote = "launch_failed：" + label(pkg) + "（" + pkg + "）打不开（没有启动入口）";
+                return false;   // ★ a11y-1118
+            }
             started = FsProtocol.isPkg(pkg) && mFs.launch(pkg);
-            if (!started) return false;
+            if (!started) {
+                mLaunchNote = "launch_failed：" + label(pkg) + "（" + pkg + "）打不开（没有启动入口，助手也拉不起来）";
+                return false;
+            }
         }
         return verifyLaunched(pkg, fg);
     }
@@ -715,6 +770,20 @@ public final class FastScreenDriver implements PhoneAgent.LaunchInfo, PhoneAgent
 
     @Override public String lastLaunchNote() {
         return mLaunchNote;
+    }
+
+    /** ★ exec-chain P5：直跳系统设置某一页（settings 步骤用；页名不认就去设置首页）。 */
+    @Override public boolean openSettings(String page) {
+        if (dead("settings")) return false;
+        try {
+            Intent it = new Intent(com.onesay.assistant.v2.apifirst.RouteTool.settingsAction(page));
+            it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            mApp.startActivity(it);
+            return true;
+        } catch (Throwable t) {
+            SafeLog.w(TAG, "[PHONE] 打开设置页 " + page + " 失败: " + t);
+            return false;
+        }
     }
 
     /** [exec-1124 C] 打开后最多等 5 s 核对前台是不是目标包；不对 = 失败 + 原因。读不到前台 = 核对不了，按成功（和改前一样）。 */
@@ -901,7 +970,26 @@ public final class FastScreenDriver implements PhoneAgent.LaunchInfo, PhoneAgent
     @Override public boolean tapXY(int x999, int y999) {
         if (dead("tapXY")) return false;
         int x = com.onesay.assistant.plug.screen.core.UiElement.denormalize(x999, mW), y = com.onesay.assistant.plug.screen.core.UiElement.denormalize(y999, mH);
+        noteAction("tapxy", null);
+        mLastTapX = x;
+        mLastTapY = y;   // ★ exec-chain P9/B4：坐标点按也记落点，但没名字、拦不住对外动作，备用探针不给它补点
         return !com.onesay.assistant.plug.action.core.ActionChain.NONE.equals(com.onesay.assistant.plug.action.core.ActionChain.tapXY(port(), x, y));
+    }
+
+    /** ★ exec-chain P9/B4：记下上一步动作的种类；点按步还记落点 + 名字/资源 id（ChangeWait 备用探针用）。 */
+    private void noteAction(String kind, UiTree.El e) {
+        mLastAction = kind;
+        if ("tap".equals(kind) && e != null) {
+            mLastTapX = e.cx();
+            mLastTapY = e.cy();
+            mLastTapName = e.label == null ? "" : e.label;
+            mLastTapRid = e.rid == null ? "" : e.rid;
+        } else if (!"tapxy".equals(kind)) {
+            mLastTapX = -1;
+            mLastTapY = -1;
+            mLastTapName = "";
+            mLastTapRid = "";
+        }
     }
 
     @Override public UiTree awaitChange(final UiTree before, final UiTree.Ids ids) {
@@ -936,7 +1024,20 @@ public final class FastScreenDriver implements PhoneAgent.LaunchInfo, PhoneAgent
                 if (t != null) last[0] = t;
                 return t != null && sig != null && !t.signature().equals(sig);
             }
-        }, 0);
+        }, 0, new com.onesay.assistant.plug.screen.core.ChangeWait.Fallback() {
+            @Override public boolean run() {
+                // ★ exec-chain P9/B4：550ms 树还没变，同一坐标手势补点一次（只给节点点按步；对外动作、坐标点按不补）
+                if (!"tap".equals(mLastAction)) return false;
+                if (mLastTapX < 0 || mLastTapY < 0) return false;
+                if (com.onesay.assistant.plug.screen.core.ClickFallback.mayBeOutward(mLastTapName, mLastTapRid)) {
+                    SafeLog.i(TAG, "[PHONE] ChangeWait 备用探针：上一步点的「" + mLastTapName + "」是对外动作，不补点");
+                    return false;
+                }
+                boolean g = port().gestureTap(mLastTapX, mLastTapY);
+                SafeLog.i(TAG, "[PHONE] ChangeWait 550ms 树还没变 → 同一坐标手势补点 @" + mLastTapX + "," + mLastTapY + (g ? " ok" : " 失败"));
+                return g;
+            }
+        }, 550);
         return last[0] != null ? last[0] : observe(ids);
     }
 

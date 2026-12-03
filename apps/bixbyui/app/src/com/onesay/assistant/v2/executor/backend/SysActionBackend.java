@@ -16,19 +16,18 @@ import com.onesay.assistant.v2.executor.ShellExecutor;
  *
  * <h3>清空后台 sys.recents.clear（用户原话：「清空后台应用它直接打开了应用管理器，而不是 menu 键清除」）</h3>
  * <ol>
- *   <li><b>系统级优先</b>：exec 守护内建固定模板 {@link RecentsClear#DAEMON_TEMPLATE}（守护 v4.4：回桌面 →
- *       {@code am stack remove} 普通应用栈 1–4（Android 8 移除栈 = 结束任务并从最近任务里删掉）→ {@code am kill-all}）。
- *       不带参数、守护执行自己的字面量。手机上还是 v4.3 时守护回 TMPL_UNKNOWN（rc=77）→ 走下一步；</li>
- *   <li><b>读屏助手兜底</b>（零 LLM、不截图）：多任务键（keyevent 187）→ 常驻 root 读屏助手读树 →
+ *   <li><b>多任务键 + 读屏助手</b>（零 LLM、不截图）：多任务键（keyevent 187）→ 读屏助手读树 →
  *       找「全部关闭 / 关闭全部 / Close all」或 id 含 clear_all 的节点 → 无障碍点击；</li>
  *   <li>都不行：已经打开了最近任务界面，诚实告诉用户点「全部关闭」（NOT_DONE，不假装成功）。</li>
  * </ol>
+ * <p>[mika-route D] 守护模板（bixby-clear-recents）已随守护删除，上面第 1 步就是唯一路径。
  * <p>任何一步都<b>不</b>打开「应用管理」。
  *
  * <h3>勿扰 dnd.on / dnd.off</h3>
  * <p>Android 8 没有 {@code cmd notification set_dnd}（Android 10 才加），外部直接写 {@code zen_mode} 会被 ZenModeHelper 改回去（推断）。
  * 所以：有「勿扰权限」（NotificationManager#isNotificationPolicyAccessGranted）→ {@code setInterruptionFilter}；
- * 没有 → 先试 root 写 zen_mode 并回读，生效就算成；回读被改回 → 打开「勿扰权限」页让用户授权一次（PERMISSION_DENIED）。
+ * 没有 → 打开「勿扰权限」页让用户授权一次（PERMISSION_DENIED）。
+ * [mika-route D] 「没授权时 root 写 zen_mode」已删：settings put global zen_mode 不在 Shizuku 白名单内，写了也只会 DENY。
  */
 public final class SysActionBackend implements ExecutorBackend {
 
@@ -104,14 +103,7 @@ public final class SysActionBackend implements ExecutorBackend {
 
     private ExecutionResult clearRecents(ExecRequest req) {
         long t0 = System.currentTimeMillis();
-        ShellExecutor.ShellResponse r = req.shell != null ? req.shell.execute(RecentsClear.DAEMON_TEMPLATE) : null;
-        if (r != null && r.isSuccess()) {
-            Log.i(TAG, "[FAST] 清空后台：守护模板 rc=0 " + (System.currentTimeMillis() - t0) + "ms");
-            return ExecutionResult.success(req.cap, req.args, "后台已清空", ExecutionResult.Verification.UNVERIFIED,
-                    "daemon-template " + RecentsClear.summarize(r.output));
-        }
-        Log.i(TAG, "[FAST] 清空后台：守护模板不可用（" + (r == null ? "无通道" : (r.isDenied ? "DENY " + r.denyReason : "rc=" + r.rc))
-                + "）→ 多任务键 + 读屏助手点「全部关闭」");
+        // [mika-route D] 守护模板已删：直接走多任务键 + 读屏助手点「全部关闭」
         if (req.shell != null) req.shell.execute("input keyevent 187");
         String how = null;
         try {
@@ -138,7 +130,7 @@ public final class SysActionBackend implements ExecutorBackend {
                     ExecutionResult.Verification.UNVERIFIED, how);
         }
         return ExecutionResult.failed(ErrorCode.EXEC_FAILED, "已打开最近任务，点一下「全部关闭」就清空了",
-                "daemon template unavailable and helper could not find clear-all", req.cap, req.args);
+                "helper could not find clear-all", req.cap, req.args);
     }
 
     // ------------------------------------------------------------------ ★ int/1102 审计：清除所有通知
@@ -238,22 +230,13 @@ public final class SysActionBackend implements ExecutorBackend {
                 return ExecutionResult.success(req.cap, req.args, okText,
                         verified ? ExecutionResult.Verification.VERIFIED : ExecutionResult.Verification.UNVERIFIED, "filter=" + now);
             }
-            // 没授权：root 写 zen_mode + 回读（守护白名单里有 global:zen_mode）
-            if (req.shell != null && ctx != null) {
-                req.shell.execute("settings put global zen_mode " + (on ? "1" : "0"));
-                try { Thread.sleep(400); } catch (InterruptedException ignored) {}
-                int z = android.provider.Settings.Global.getInt(ctx.getContentResolver(), "zen_mode", -1);
-                if (on ? z > 0 : z == 0) {
-                    return ExecutionResult.success(req.cap, req.args, okText, ExecutionResult.Verification.VERIFIED, "zen_mode=" + z);
-                }
-            }
             if (ctx != null) {
                 Intent i = new Intent(android.provider.Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS);
                 i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
                 ctx.startActivity(i);
             }
             return ExecutionResult.failed(ErrorCode.PERMISSION_DENIED, "勿扰要先授权一次：在打开的页面里允许我，再说一遍就行",
-                    "notification policy access not granted; zen_mode write reverted", req.cap, req.args);
+                    "notification policy access not granted", req.cap, req.args);
         } catch (Throwable t) {
             return ExecutionResult.failed(ErrorCode.EXEC_FAILED, "勿扰没切成功", String.valueOf(t), req.cap, req.args);
         }

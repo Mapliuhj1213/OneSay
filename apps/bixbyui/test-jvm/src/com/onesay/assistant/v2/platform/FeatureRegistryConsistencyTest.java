@@ -72,7 +72,6 @@ public class FeatureRegistryConsistencyTest {
         }
         // 原设置页的即时副作用都要调到
         assertTrue(t.contains("S1Hooks.refreshIslandMode(\"console\")"));
-        assertTrue(t.contains("WakeService.syncGestureFlag(act)"));
         assertTrue(t.contains("NoticePlugin.refresh(act)"));
         // ★ settings-diag-1124：能力页不再放第二套功能开关（开关都在「插件」页，用的是同一组 setter），只列能不能用 + 缺什么
         String page = src("app/src/com/onesay/assistant/v2/ui/console/DeviceCapsPage.java");
@@ -93,7 +92,9 @@ public class FeatureRegistryConsistencyTest {
             }
         }
         // [ci-1114] 开源版删了「厂商专有」分组 6 项、新增通用替代项（wake.key / wake.cue / diag.settings / city.home / store.default / errand.browser），共 21 项
-        assertEquals(21, FeatureRegistry.all().size());
+        // [mika-route C] 本地唤醒词（wake.kws）下线，共 20 项
+        // [mika-route F] 默认数字助理（wake.assist）下线，共 19 项
+        assertEquals(19, FeatureRegistry.all().size());
         assertSame(FeatureRegistry.get("island"), FeatureRegistry.get("island"));
         assertNull(FeatureRegistry.get("nope"));
         int n = 0;
@@ -106,7 +107,8 @@ public class FeatureRegistryConsistencyTest {
         for (FeatureSpec f : FeatureRegistry.all()) {
             if (f.status != FeatureSpec.Status.NOT_BUILT) continue;
             n++;
-            assertFalse("未实现项要写所需能力：" + f.id, f.requires.isEmpty());
+            assertFalse("未实现项要写所需能力，或写明本路线不做的原因：" + f.id,
+                    f.requires.isEmpty() && !(f.note.contains("Mika 路线不做") || f.note.contains("需 LSPosed")));
             assertTrue("未实现项要写替代：" + f.id, f.alternative != null && f.alternative.length() > 0);
         }
         // [ci-1114] exec.shizuku（priv-llm 插件）与 wake.other_key（无障碍按键唤醒 wake.key）已实现，未实现项 6 → 4

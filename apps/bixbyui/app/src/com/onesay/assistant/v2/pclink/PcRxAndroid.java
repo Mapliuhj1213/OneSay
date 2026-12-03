@@ -298,14 +298,10 @@ public final class PcRxAndroid implements PcRx.Env, PcRx.Handler, PcRx.Guard, Pc
 
     @Override public String script(String cmd, Map<String, Object> a, String why) {
         String title, what, risk, command;
-        if (PcRxPolicy.SYS_EXEC.equals(cmd)) {
-            command = PcRxPolicy.str(a, "command");
-            title = "system-command";
-            what = "电脑请求在手机上执行系统命令（见下方）";
-            risk = "系统命令可能改动设置、权限或数据；涉及授权的步骤 OneSay 永远不会自己执行";
-        } else if (PcRxPolicy.SETTING.equals(cmd)) {
+        if (PcRxPolicy.SETTING.equals(cmd)) {
             String n = PcRxPolicy.str(a, "name"), v = PcRxPolicy.str(a, "value");
-            command = settingShell(n, v);
+            // [mika-route E] 这里只剩 SELF_GRANT 名（网络 / 安全名在 check() 里已拦）：原来 settingShell() 对这些名本来就只回落到这句注释。
+            command = "# 设置 " + LinkPolicy.oneLine(n) + " = " + LinkPolicy.oneLine(v) + "（需要你自己在系统设置里操作）";
             title = "setting-" + n;
             what = "电脑请求把手机设置「" + n + "」改成「" + v + "」";
             risk = "可能影响网络、安全或权限；请确认后再执行";
@@ -336,23 +332,6 @@ public final class PcRxAndroid implements PcRx.Env, PcRx.Handler, PcRx.Guard, Pc
     }
 
     /** setting_set 对应的 shell 命令（生成脚本 / 通过特权通道执行网络安全设置时用）。 */
-    static String settingShell(String name, String value) {
-        String n = name.trim().toLowerCase(Locale.ROOT);
-        boolean on = isOn(value);
-        String v = value.replaceAll("[^A-Za-z0-9_.\\-]", "");
-        if ("airplane".equals(n)) return "cmd connectivity airplane-mode " + (on ? "enable" : "disable");
-        if ("mobile_data".equals(n)) return "svc data " + (on ? "enable" : "disable");
-        if ("nfc".equals(n)) return "svc nfc " + (on ? "enable" : "disable");
-        if ("location".equals(n)) return "settings put secure location_mode " + (on ? "3" : "0");
-        if ("private_dns".equals(n)) return on || v.length() == 0 ? "settings put global private_dns_mode " + (v.contains(".") ? "hostname; settings put global private_dns_specifier " + v : "opportunistic") : "settings put global private_dns_mode off";
-        if ("proxy".equals(n)) return v.length() == 0 || !on && !v.contains(":") ? "settings put global http_proxy :0" : "settings put global http_proxy " + v;
-        if ("adb".equals(n)) return "settings put global adb_enabled " + (on ? "1" : "0");
-        if ("unknown_sources".equals(n)) return "settings put secure install_non_market_apps " + (on ? "1" : "0");
-        if ("hotspot".equals(n)) return "cmd wifi " + (on ? "start-softap" : "stop-softap");
-        if ("lock_screen".equals(n)) return "locksettings " + (on ? "set-disabled false" : "set-disabled true");
-        return "# 设置 " + LinkPolicy.oneLine(name) + " = " + LinkPolicy.oneLine(value) + "（需要你自己在系统设置里操作）";
-    }
-
     static boolean isOn(String v) {
         String x = v == null ? "" : v.trim().toLowerCase(Locale.ROOT);
         return x.equals("on") || x.equals("true") || x.equals("1") || x.equals("enable") || x.equals("开") || x.equals("打开");
@@ -460,8 +439,6 @@ public final class PcRxAndroid implements PcRx.Env, PcRx.Handler, PcRx.Guard, Pc
             d.put("scripts", new java.util.ArrayList<Object>(LinkPolicy.listScripts(workspace())));
             return ok("工作区脚本", d);
         }
-        if (PcRxPolicy.SCRIPT_RUN.equals(cmd)) return scriptRun(PcRxPolicy.str(a, "name"), PcRx.checkedScript());
-        if (PcRxPolicy.SYS_EXEC.equals(cmd)) return shell(PcRxPolicy.str(a, "command"));
         if (PcRxPolicy.NOTIFY.equals(cmd)) {
             // [fix-1123-misc] 系统会把通知文字硬截到 1024 个 UTF-16 单位（可能切开表情 / 生僻字）：自己先截到 1000 个单位以内（不切开代理对）、末尾加「…」
             String title = com.onesay.assistant.v2.util.TextUtil.truncate(PcRxPolicy.str(a, "title"), PcRxPolicy.NOTIFY_TITLE_SHOW, "…"),
@@ -768,8 +745,9 @@ public final class PcRxAndroid implements PcRx.Env, PcRx.Handler, PcRx.Guard, Pc
         } catch (Exception e) {
             return fail("改不了设置：" + e.getClass().getSimpleName());
         }
-        // 网络 / 安全设置：开关开着就走特权通道执行对应的 shell 命令（分档之前的语义，不在手机上确认）
-        return shell(settingShell(name, value));
+        // 网络 / 安全设置：原来开关开着就走特权通道执行对应的 shell 命令（分档之前的语义，不在手机上确认）。
+        // [mika-route E] 特权通道已删：这些设置手机不支持改，check() 里已拦（UNKNOWN），这里兜底。
+        return fail("手机不支持改");
     }
 
     static int clampInt(String v, int lo, int hi) {
@@ -838,52 +816,6 @@ public final class PcRxAndroid implements PcRx.Env, PcRx.Handler, PcRx.Guard, Pc
             return fail("弹不出卸载界面：" + e.getClass().getSimpleName());
         }
     }
-
-    /**
-     * ★ sec-1123 M2：跑的是 {@link PcRx#handle} 检查过的那份字节（{@link PcRx#checkedScript}）：先写进 App 私有目录（别的 App 读写不了），
-     * 再让特权通道 sh 这份私有副本，跑完删掉。不再按文件名回外部存储重读（老系统上查完到运行之间可能被换掉）。
-     */
-    PcLanClient.Result scriptRun(String name, byte[] checked) {
-        if (!name.toLowerCase(Locale.ROOT).endsWith(".sh")) return fail("手机上只能运行 .sh 脚本");
-        if (checked == null) return fail("工作区 scripts/ 里没有这个脚本"); // 没查过的字节一律不跑（文件不在时 PcRx 不给字节）
-        java.io.File dir = com.onesay.assistant.v2.util.PrivateScratch.dir(app, "pcrun");
-        if (dir == null) return fail("手机上没有可用的私有目录，脚本没运行");
-        java.io.File copy = new java.io.File(dir, "run_" + Long.toHexString(System.nanoTime()) + ".sh");
-        try {
-            java.io.FileOutputStream out = new java.io.FileOutputStream(copy);
-            try {
-                out.write(checked);
-            } finally {
-                out.close();
-            }
-            return shell("sh " + com.onesay.assistant.v2.util.PrivateScratch.quote(copy.getPath()));
-        } catch (Exception e) {
-            return fail("脚本没运行：写不进私有目录（" + e.getClass().getSimpleName() + "）");
-        } finally {
-            try {
-                copy.delete();
-            } catch (Throwable ignored) {
-            }
-        }
-    }
-
-    /** 走特权通道执行（判定 / 确认已做完）；没有特权通道就说清楚。输出最多回 2000 字。 */
-    PcLanClient.Result shell(String command) {
-        try {
-            com.onesay.assistant.v2.executor.ShellExecutor.ShellResponse r = new com.onesay.assistant.v2.executor.ShellExecutor(app).execute(command);
-            if (r == null || r.isDown) return fail("手机上没有可用的特权通道（root 守护没在运行）");
-            if (r.isDenied) return fail("特权通道拒绝：" + r.denyReason);
-            if (r.isTimeout) return fail("执行超时");
-            Map<String, Object> d = new TreeMap<String, Object>();
-            d.put("rc", Long.valueOf(r.rc));
-            d.put("output", clip(r.output, 2000));
-            return r.isSuccess() ? ok("已执行", d) : new PcLanClient.Result(false, "执行失败（rc=" + r.rc + "）", d, "");
-        } catch (Throwable t) {
-            return fail("执行不了：" + t.getClass().getSimpleName());
-        }
-    }
-
-    // ================================================================== 敏感剪贴板
 
     static final class Clip {
         private static final Handler H = new Handler(Looper.getMainLooper());

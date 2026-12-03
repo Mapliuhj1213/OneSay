@@ -8,7 +8,6 @@ import com.onesay.assistant.v2.s2.InMemoryMemoryStore;
 import com.onesay.assistant.v2.s2.MemoryEntry;
 import com.onesay.assistant.v2.s2.S2Engine;
 import com.onesay.assistant.v2.vision.screenref.EntityExtractor;
-import com.onesay.assistant.v2.wake.KeyTrigger;
 
 import org.junit.Test;
 
@@ -52,32 +51,16 @@ public class QuickNoteR10Test {
 
     // ---------------------------------------------------------------- P0 守护 v8 协议
 
-    @Test public void keyTriggerV8() {
-        KeyTrigger d = KeyTrigger.parse("down 3 123456");
-        assertEquals(KeyTrigger.Kind.DOWN, d.kind);
-        assertEquals(3, d.seq);
-        KeyTrigger p = KeyTrigger.parse("press 3 120");
-        assertEquals(KeyTrigger.Kind.PRESS, p.kind);
-        assertEquals(120L, p.ms);
-        KeyTrigger u = KeyTrigger.parse("up 4 2300");
-        assertEquals(KeyTrigger.Kind.UP, u.kind);
-        assertEquals(2300L, u.ms);
-        assertFalse("DOWN 不受短按去抖", KeyTrigger.debounced(KeyTrigger.Kind.DOWN, 1100, 1000));
-        assertEquals("bixby.gesture_v3", KeyTrigger.GESTURE_FLAG_V3);
-    }
-
     @Test public void wakeServiceDownIsSilent() throws Exception {
-        // [ci-1114] 开源版去掉了 厂商键守护 v8 的 down / press / long / up 热路径（hijack_daemon.v8 已删）；原始按键改由
-        //   key_daemon.sh 只写「按下」，WakeService 只认 PRESS 做双击判定。按当前行为改断言：按下以外的事件一律不唤醒。
+        // [mika-route C] 按键文件监听（守护 v8 热路径）已随 KeyTrigger 一并删除；按键唤醒只剩电源广播配对 + 音量长按。
         String w = src("app/src/com/onesay/assistant/v2/wake/WakeService.java");
-        int a = w.indexOf("KeyTrigger kt = KeyTrigger.parse(readSmall(triggerFile));");
-        assertTrue(a > 0);
-        String obs = w.substring(a, w.indexOf("mTriggerObserver.startWatching();", a));
-        assertTrue("非 PRESS 事件直接丢弃（不唤醒、不出声）", obs.contains("if (kt.kind != KeyTrigger.Kind.PRESS) return;"));
-        assertFalse("按键监听不绕过入口直接开窗", obs.contains("requestWakeInternal") || obs.contains("playWakeSounds"));
-        assertTrue("v3 标记跟 v2 一起建", w.contains("KeyTrigger.GESTURE_FLAG_V3"));
-        assertTrue("长按震动", w.contains("vibrateTick();"));
-        assertTrue("原始按键守护脚本与离线测试在", new File("tools/kdaemon/key_daemon.sh").exists() && new File("tools/kdaemon/test_key_daemon.sh").exists());
+        assertFalse(w.contains("KeyTrigger."));   // simulateKeyTrigger（保留的测试钩子）不含点
+        assertFalse(w.contains("KeyTrigger;"));
+        assertFalse(w.contains("startKeyTriggerWatcher"));
+        assertFalse(w.contains("dispatchKeyGesture"));
+        assertFalse(w.contains("readSmall"));
+        assertFalse(new File("app/src/com/onesay/assistant/v2/wake/KeyTrigger.java").exists());
+        assertFalse("[mika-route A] root 按键守护脚本已删", new File("tools/kdaemon/key_daemon.sh").exists() || new File("tools/kdaemon/test_key_daemon.sh").exists());
     }
 
     // ---------------------------------------------------------------- P1 分类 v2

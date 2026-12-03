@@ -66,14 +66,8 @@ final class GroupPages {
                 });
                 r.setSubTone(wl == null ? ConsoleHost.TONE_NORMAL : ConsoleHost.TONE_WARN);
             }
-            final ConsoleKit.RowImpl root = k.valueRow(perm, "Root 通道", "执行系统设置与按键守护", "检测中", ConsoleHost.TONE_MUTED);
-            ConsoleStatus.Snapshot last = StatusProbe.last();
-            if (last != null) showRoot(root, last);
-            StatusProbe.run(c.act, c.compiler, new StatusProbe.Listener() {
-                @Override public void onStatus(ConsoleStatus.Snapshot s) {
-                    if (s.rootOk != null || s.done) showRoot(root, s);
-                }
-            });
+            // [mika-route F] Root 通道行不再跟探测走：值固定为未启用（Mika 路线不使用 root 通道），执行走 Shizuku 白名单。
+            k.valueRow(perm, "Root 通道", "Mika 路线不使用 root 通道；执行走 Shizuku 白名单", "未启用（Mika 路线不使用 root 通道）", ConsoleHost.TONE_MUTED);
             boolean mic = c.act.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED;
             if (mic) {
                 k.valueRow(perm, "麦克风", "唤醒与听写", "已授权", ConsoleHost.TONE_OK);
@@ -90,7 +84,7 @@ final class GroupPages {
             LinearLayout screen = c.kit.group(col, "屏幕与剪贴板");
             FeatureKernel.get().addConsolePage(c, ConsoleHost.PAGE_SCREEN, screen);
             dropIfEmpty(col, screen);
-            k.footer(col, "这些功能会读当前屏幕或剪贴板；关掉总开关，下面的细项一起停用。声纹和密钥只存在本机。");
+            k.footer(col, "这些功能会读当前屏幕或剪贴板；关掉总开关，下面的细项一起停用。密钥只存在本机。");
 
             buildRemembered(col);
             buildWhitelist(col);
@@ -236,11 +230,6 @@ final class GroupPages {
             k.footer(col, "付款、通话 / 短信、对外发送、删除类和远程工具每次都问，记不住。读过网页 / 短信等外部内容后，发送类也会再问。");
         }
 
-        private static void showRoot(ConsoleKit.RowImpl r, ConsoleStatus.Snapshot s) {
-            ConsoleStatus.Level l = ConsoleStatus.root(s).level;   // ★ priv-llm：Shizuku 中间档；开源版无 root 只是提示
-            r.setValue(ConsoleStatus.privilegeText(s), l == ConsoleStatus.Level.OK ? ConsoleHost.TONE_OK
-                    : l == ConsoleStatus.Level.BAD ? ConsoleHost.TONE_BAD : l == ConsoleStatus.Level.WARN ? ConsoleHost.TONE_WARN : ConsoleHost.TONE_MUTED);
-        }
     }
 
     /** 主动建议：总开关 + 截图权限（原「功能与权限 › 功能」里的主动建议行；点进去是场景页，不变）。 */

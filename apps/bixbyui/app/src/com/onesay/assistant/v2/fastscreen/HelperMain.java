@@ -6,9 +6,6 @@ import android.graphics.Bitmap;
 import android.graphics.Matrix;
 import android.graphics.Point;
 import android.graphics.Rect;
-import android.net.Credentials;
-import android.net.LocalServerSocket;
-import android.net.LocalSocket;
 import android.os.Bundle;
 import android.os.HandlerThread;
 import android.os.IBinder;
@@ -37,6 +34,8 @@ import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.ArrayList;
 import java.util.List;
+
+import com.onesay.assistant.plug.screen.core.ClickFallback;   // ★ exec-chain P9/B3
 
 /**
  * ★ r2/fast-screen：常驻 root 读屏助手（app_process 进程，不是 App 进程）。
@@ -72,19 +71,8 @@ public final class HelperMain {
     /** 本次认可的证书指纹（编译期固定值，或 Shizuku 启动时记下的）。 */
     static volatile String sPin;
 
-    // 认证缓存
-    static int sAuthUid = -1;
-    static long sAuthAt = 0L;
-
     public static void main(String[] args) {
-        if (args.length > 2 && "--client".equals(args[0])) {
-            try {
-                client(args);
-            } catch (Throwable t) {
-                System.out.println("client error " + t);
-            }
-            return;
-        }
+        // [mika-route D] --client 真机测试客户端已删（root 对端才放行）
         try {
             sPkg = args.length > 0 ? args[0] : "";
             sUid = args.length > 1 ? Integer.parseInt(args[1]) : -1;
@@ -110,16 +98,13 @@ public final class HelperMain {
             final java.io.OutputStream stdout = stdio ? new java.io.FileOutputStream(java.io.FileDescriptor.out) : null;
             if (stdio) System.setOut(System.err);
             if (Looper.getMainLooper() == null) Looper.prepareMainLooper();
-            final LocalServerSocket ss;
-            try {
-                ss = new LocalServerSocket(FsProtocol.socketName(sPkg));
-            } catch (Throwable t) {
-                System.err.println("already running: " + t);
-                System.exit(3);
-                return;
+            // [mika-route D] LocalServerSocket 服务端已删：Shizuku 助手只走 stdio；非 stdio 起法没有传输通道，直接退出
+            if (!stdio) {
+                System.err.println("bad args: NOT_STDIO（助手只能经 Shizuku 以 stdio 起）");
+                System.exit(2);
             }
             log("start pkg=" + sPkg + " uid=" + sUid + " pid=" + android.os.Process.myPid() + " myUid=" + android.os.Process.myUid() + " stdio=" + stdio);
-            if (stdio) startStdio(stdout);
+            startStdio(stdout);
             Thread idle = new Thread(new Runnable() {
                 @Override public void run() {
                     while (true) {
@@ -137,16 +122,8 @@ public final class HelperMain {
             }, "fs-idle");
             idle.setDaemon(true);
             idle.start();
-            while (true) {
-                final LocalSocket s = ss.accept();
-                Thread t = new Thread(new Runnable() {
-                    @Override public void run() {
-                        serve(s);
-                    }
-                }, "fs-conn");
-                t.setDaemon(true);
-                t.start();
-            }
+            // [mika-route D] 主线程原地待命：stdio 线程 + idle 线程（空闲退出）干活
+            while (true) SystemClock.sleep(60000);
         } catch (Throwable t) {
             log("fatal " + t);
             shutdown();
@@ -199,66 +176,11 @@ public final class HelperMain {
     static void shutdown() {
         synchronized (OP_LOCK) {
             releaseUa("exit");
-            stopBackWatch();
         }
         System.exit(0);
     }
 
     // ------------------------------------------------------------------ 连接与认证
-
-    static void serve(LocalSocket s) {
-        try {
-            Credentials c = s.getPeerCredentials();
-            int peer = c.getUid();
-            String deny = authorize(peer);
-            DataInputStream in = new DataInputStream(new BufferedInputStream(s.getInputStream()));
-            DataOutputStream out = new DataOutputStream(s.getOutputStream());
-            if (deny != null) {
-                log("DENY peer uid=" + peer + " " + deny);
-                FsProtocol.writeResponse(out, FsProtocol.ST_DENY, "DENY " + deny);
-                s.close();
-                return;
-            }
-            while (true) {
-                String line;
-                try {
-                    line = FsProtocol.readRequest(in);
-                } catch (java.io.EOFException eof) {
-                    break;
-                }
-                sLastReq = SystemClock.uptimeMillis();
-                String[] p = FsProtocol.decode(line);
-                String bad = FsProtocol.validate(p);
-                if (bad != null) {
-                    FsProtocol.writeResponse(out, FsProtocol.ST_DENY, "DENY " + bad);
-                    continue;
-                }
-                if (FsProtocol.OP_QUIT.equals(p[0])) {
-                    FsProtocol.writeResponse(out, FsProtocol.ST_OK, "bye");
-                    shutdown();
-                }
-                Object r;
-                try {
-                    synchronized (OP_LOCK) {
-                        r = handle(p);
-                    }
-                } catch (Throwable t) {
-                    Throwable x = t.getCause() != null ? t.getCause() : t;
-                    r = new Err(String.valueOf(x));
-                }
-                if (r instanceof byte[]) FsProtocol.writeResponse(out, FsProtocol.ST_OK, (byte[]) r);
-                else if (r instanceof Err) FsProtocol.writeResponse(out, FsProtocol.ST_ERR, ((Err) r).msg);
-                else FsProtocol.writeResponse(out, FsProtocol.ST_OK, String.valueOf(r));
-            }
-        } catch (Throwable t) {
-            log("conn err " + t);
-        } finally {
-            try {
-                s.close();
-            } catch (Throwable ignored) {
-            }
-        }
-    }
 
     static final class Err {
         final String msg;
@@ -269,9 +191,7 @@ public final class HelperMain {
     }
 
     static String authorize(int peer) {
-        if (peer == 0) return null;   // root（守护 / 真机测试脚本）本来就能做这些事
-        long now = SystemClock.uptimeMillis();
-        if (peer == sAuthUid && now - sAuthAt < 60_000L) return null;
+        // [mika-route D] peer == 0 免检 + 60 秒认证缓存已删：每次都按证书核对端身份
         String[] pkgs = null;
         String[] shas = null;
         try {
@@ -288,12 +208,7 @@ public final class HelperMain {
         } catch (Throwable t) {
             return "PM(" + t + ")";
         }
-        String r = FsProtocol.authorizePeer(peer, sUid, sPkg, pkgs, shas, sPin);
-        if (r == null) {
-            sAuthUid = peer;
-            sAuthAt = now;
-        }
-        return r;
+        return FsProtocol.authorizePeer(peer, sUid, sPkg, pkgs, shas, sPin);
     }
 
     static Object sIpm;
@@ -398,12 +313,7 @@ public final class HelperMain {
         if (op.equals(FsProtocol.OP_TOP)) return top();
         if (op.equals(FsProtocol.OP_CLICKB)) return clickBounds(i(p[1]), i(p[2]), i(p[3]), i(p[4]), p.length > 5 ? p[5] : "");
         if (op.equals(FsProtocol.OP_IDLE)) return idle(i(p[1]), i(p[2]));
-        if (op.equals(FsProtocol.OP_BACKWATCH)) return backWatch(p);
-        if (op.equals(FsProtocol.OP_BACKS)) return takeBacks();
-        if (op.equals(FsProtocol.OP_BACKWATCH_OFF)) {
-            stopBackWatch();
-            return "off";
-        }
+        // [mika-route D] OP_BACKWATCH / OP_BACKS / OP_BACKWATCH_OFF 已删（读 /dev/input 是 root 专属；返回键紧急接管只剩护罩监听）
         if (op.equals(FsProtocol.OP_RELEASE)) {
             releaseUa("client");
             return "released";
@@ -551,6 +461,15 @@ public final class HelperMain {
         return t;
     }
 
+    /** ★ exec-chain P9/B2：节点的动作表转 id 列表（FsTree.canSetText 用；只有 isEditable 为 false 时才调）。 */
+    static List<Integer> actionIds(AccessibilityNodeInfo n) {
+        List<AccessibilityNodeInfo.AccessibilityAction> acts = n.getActionList();
+        if (acts == null || acts.isEmpty()) return null;
+        List<Integer> ids = new ArrayList<Integer>(acts.size());
+        for (AccessibilityNodeInfo.AccessibilityAction a : acts) if (a != null) ids.add(a.getId());
+        return ids;
+    }
+
     static void walk(AccessibilityNodeInfo n, int parent, int childIdx, int depth, FsTree t, int maxNodes, long t0, int win) {
         if (n == null) return;
         if (t.nodes.size() >= maxNodes || SystemClock.uptimeMillis() - t0 > TREE_MAX_MS || depth > 80) {
@@ -558,7 +477,16 @@ public final class HelperMain {
             return;
         }
         if (parent >= 0 && !n.isVisibleToUser()) {
-            t.hidden++;   // [exec-1124 B] 只记数（执行模式读到的元素过少时看是不是被盖住了），跳过规则不变
+            // ★ exec-chain P9/B1：不可见的非根节点不整枝剪掉——它的子孙可能可见（Mika 的口径：返回子孙）。
+            // 子孙挂到祖父节点上（parent 不变，childIdx 仍是它在原父节点里的下标）；这个不可见节点本身不进树，只记数。
+            t.hidden++;
+            int c = n.getChildCount();
+            for (int i = 0; i < c; i++) {
+                AccessibilityNodeInfo ch = n.getChild(i);
+                if (ch == null) continue;
+                walk(ch, parent, i, depth + 1, t, maxNodes, t0, win);
+                ch.recycle();
+            }
             return;
         }
         FsTree.Node x = new FsTree.Node();
@@ -580,6 +508,7 @@ public final class HelperMain {
         if (n.isClickable()) f |= FsTree.F_CLICK;
         if (n.isLongClickable()) f |= FsTree.F_LONG;
         if (n.isEditable()) f |= FsTree.F_EDIT;
+        else if (FsTree.canSetText(false, actionIds(n))) f |= FsTree.F_EDIT;   // ★ exec-chain P9/B2：动作表里有 ACTION_SET_TEXT 也算可输入
         if (n.isScrollable()) f |= FsTree.F_SCROLL;
         if (n.isCheckable()) f |= FsTree.F_CHECKABLE;
         if (n.isChecked()) f |= FsTree.F_CHECKED;
@@ -707,25 +636,43 @@ public final class HelperMain {
         return s.length() > n ? s.substring(0, n) : s;
     }
 
-    /** (x,y) 处最深的、满足条件的节点。 */
+    /** (x,y) 处最深的、满足条件的节点。★ exec-chain P9/B3：候选先收齐、再用 ClickFallback 纯函数挑（面积/高度上限，排除滚动容器与 WebView）。 */
     static AccessibilityNodeInfo deepest(AccessibilityNodeInfo n, int x, int y, int need) {
-        if (n == null || !n.isVisibleToUser() && n.getParent() != null) return null;
+        if (n == null) return null;
+        java.util.List<ClickFallback.Cand> cands = new java.util.ArrayList<ClickFallback.Cand>();
+        java.util.List<AccessibilityNodeInfo> nodes = new java.util.ArrayList<AccessibilityNodeInfo>();
         Rect b = new Rect();
         n.getBoundsInScreen(b);
-        if (!b.contains(x, y)) return null;
-        AccessibilityNodeInfo best = null;
-        for (int i = n.getChildCount() - 1; i >= 0; i--) {
-            AccessibilityNodeInfo ch = n.getChild(i);
-            AccessibilityNodeInfo d = deepest(ch, x, y, need);
-            if (d != null) {
-                best = d;
-                break;
+        collectDeepest(n, x, y, need, cands, nodes);
+        int best = ClickFallback.pick(cands, x, y, Math.max(1, b.width()), Math.max(1, b.height()));
+        return best < 0 ? null : nodes.get(best);
+    }
+
+    private static void collectDeepest(AccessibilityNodeInfo n, int x, int y, int need,
+                                       java.util.List<ClickFallback.Cand> cands, java.util.List<AccessibilityNodeInfo> nodes) {
+        if (n == null) return;
+        // ★ exec-chain P9/B1：不可见节点本身不当候选，但子孙可能可见，继续往下找
+        boolean invisible = !n.isVisibleToUser() && n.getParent() != null;
+        Rect b = new Rect();
+        n.getBoundsInScreen(b);
+        if (!invisible) {
+            if (!b.contains(x, y)) return;
+            boolean ok = (need == FsTree.F_CLICK && n.isClickable()) || (need == FsTree.F_EDIT && n.isEditable())
+                    || (need == FsTree.F_SCROLL && n.isScrollable());
+            if (ok) {
+                ClickFallback.Cand c = new ClickFallback.Cand(b.left, b.top, b.right, b.bottom);
+                String cn = n.getClassName() == null ? "" : n.getClassName().toString();
+                c.webView = cn.contains("WebView");
+                c.scrollable = need != FsTree.F_SCROLL && n.isScrollable();
+                cands.add(c);
+                nodes.add(n);
             }
         }
-        if (best != null) return best;
-        boolean ok = (need == FsTree.F_CLICK && n.isClickable()) || (need == FsTree.F_EDIT && n.isEditable())
-                || (need == FsTree.F_SCROLL && n.isScrollable());
-        return ok ? n : null;
+        for (int i = 0; i < n.getChildCount(); i++) {
+            AccessibilityNodeInfo ch = n.getChild(i);
+            if (ch == null) continue;
+            collectDeepest(ch, x, y, need, cands, nodes);
+        }
     }
 
     static Object click(int x, int y) throws Exception {
@@ -1106,186 +1053,4 @@ public final class HelperMain {
     }
 
     // ------------------------------------------------------------------ 导航键观察（执行模式的「返回键紧急接管」）
-
-    static volatile int sBacks, sHomes;
-    static Rect sBackR, sHomeR;
-    /** [exec-1124 B] 手势导航：右边缘返回带（左边缘在 sBackR，底边在 sHomeR）；三键 = null。 */
-    static Rect sBack2R;
-    /** [fix-1123-c] 每次观察自己一个令牌：停的时候关掉它的输入流（以前一个全局开关停不掉卡在读上的旧线程，一个任务漏一个）。 */
-    static final NavWatch sNav = new NavWatch();
-
-    /**
-     * 读触摸屏原始事件（/dev/input，只有真人手指才会出现在这里；注入事件不经过它），落在导航栏「返回 / 主页」键区域的按下计数。
-     * 参数（可选）：返回键 l t r b 屏宽 屏高；全为 0 时从无障碍窗口里找 systemui 的 back / home 节点。
-     */
-    static Object backWatch(String[] p) throws Exception {
-        stopBackWatch();
-        Rect back = new Rect(i(p[1]), i(p[2]), i(p[3]), i(p[4]));
-        Rect home = p.length > 8 ? new Rect(i(p[5]), i(p[6]), i(p[7]), i(p[8])) : new Rect();
-        Rect back2 = p.length > 12 ? new Rect(i(p[9]), i(p[10]), i(p[11]), i(p[12])) : new Rect();
-        sBackR = back.isEmpty() ? null : back;
-        sHomeR = home.isEmpty() ? null : home;
-        sBack2R = back2.isEmpty() ? null : back2;
-        // [exec-1124 B] 手势导航（带了右边缘带）：没有三键可找，直接看边缘带，不再因为找不到返回键报 NO_BACK_BUTTON 退出
-        if (sBack2R == null) try {
-            for (AccessibilityWindowInfo w : ua().getWindows()) {
-                AccessibilityNodeInfo r = w.getRoot();
-                if (r == null || r.getPackageName() == null || !"com.android.systemui".contentEquals(r.getPackageName())) continue;
-                for (String id : new String[]{"back", "home"}) {
-                    List<AccessibilityNodeInfo> l = r.findAccessibilityNodeInfosByViewId("com.android.systemui:id/" + id);
-                    if (l != null && !l.isEmpty()) {
-                        Rect b = new Rect();
-                        l.get(0).getBoundsInScreen(b);
-                        if (!b.isEmpty()) {
-                            if (id.equals("back")) sBackR = b;   // 无障碍里找得到导航键就以它为准
-                            if (id.equals("home")) sHomeR = b;
-                        }
-                    }
-                }
-            }
-        } catch (Throwable ignored) {
-        }
-        if (sBackR == null) return new Err("NO_BACK_BUTTON");
-        final String dev = touchDevice();
-        if (dev == null) return new Err("NO_TOUCH_DEVICE");
-        final int[] max = absMax(dev);
-        final Point sz = screenSize();
-        sBacks = 0;
-        sHomes = 0;
-        // [fix-1123-c] 事件长度按本进程位数（32 位进程读到的是 16 字节一条的兼容格式，原来固定按 24 切会全错位）
-        final NavTouchParser parser = new NavTouchParser(NavTouchParser.sizeFor(is64()), max[0], max[1], sz.x, sz.y);
-        sNav.start(new NavWatch.Opener() {
-            // 走 FileChannel（可中断通道）：停的时候 interrupt 会关通道、叫醒卡在读上的线程（普通 FileInputStream 关了也叫不醒）
-            @Override public java.io.InputStream open() throws java.io.IOException {
-                return java.nio.channels.Channels.newInputStream(new FileInputStream(dev).getChannel());
-            }
-        }, parser, new NavTouchParser.Sink() {
-            @Override public void onDown(int sx, int sy) {
-                if (sBackR != null && sBackR.contains(sx, sy) || sBack2R != null && sBack2R.contains(sx, sy)) {
-                    sBacks++;
-                    log("nav back touch " + sx + "," + sy);
-                } else if (sHomeR != null && sHomeR.contains(sx, sy)) {
-                    sHomes++;
-                    log("nav home touch " + sx + "," + sy);
-                }
-            }
-        }, new NavWatch.Log() {
-            @Override public void log(String s) { HelperMain.log(s); }
-        });
-        return "watching" + (sBack2R != null ? " gesture back2=" + sBack2R.toShortString() : "") + " back=" + sBackR.toShortString() + " home=" + (sHomeR == null ? "-" : sHomeR.toShortString()) + " dev=" + dev
-                + " max=" + max[0] + "x" + max[1] + " ev=" + parser.eventSize() + " live=" + sNav.live.get();
-    }
-
-    static boolean is64() {
-        try {
-            if (android.os.Build.VERSION.SDK_INT >= 23) return android.os.Process.is64Bit();
-        } catch (Throwable ignored) {
-        }
-        String a = System.getProperty("os.arch", "");
-        return a.contains("64");
-    }
-
-    static void stopBackWatch() {
-        sNav.stop();
-    }
-
-    static Object takeBacks() {
-        int b = sBacks, h = sHomes;
-        sBacks = 0;
-        sHomes = 0;
-        return "back=" + b + " home=" + h + " on=" + sNav.on() + " live=" + sNav.live.get();
-    }
-
-    static String touchDevice() {
-        BufferedReader r = null;
-        try {
-            r = new BufferedReader(new FileReader("/proc/bus/input/devices"));
-            String line, name = "", handlers;
-            while ((line = r.readLine()) != null) {
-                if (line.startsWith("N: Name=")) name = line.toLowerCase();
-                if (line.startsWith("H: Handlers=") && (name.contains("touchscreen") || name.contains("sec_touch"))) {
-                    handlers = line;
-                    int k = handlers.indexOf("event");
-                    if (k >= 0) {
-                        int e = k + 5;
-                        while (e < handlers.length() && Character.isDigit(handlers.charAt(e))) e++;
-                        return "/dev/input/" + handlers.substring(k, e);
-                    }
-                }
-            }
-        } catch (Throwable ignored) {
-        } finally {
-            try {
-                if (r != null) r.close();
-            } catch (Throwable ignored) {
-            }
-        }
-        return null;
-    }
-
-    /** ABS_MT_POSITION_X / Y 的最大值（getevent -p 解析）。 */
-    static int[] absMax(String dev) {
-        int[] m = {0, 0};
-        try {
-            Process p = new ProcessBuilder("/system/bin/getevent", "-p", dev).redirectErrorStream(true).start();
-            BufferedReader r = new BufferedReader(new InputStreamReader(p.getInputStream()));
-            String line;
-            while ((line = r.readLine()) != null) {
-                String s = line.trim();
-                // "0035  : value 0, min 0, max 4095, ..."
-                if (s.startsWith("0035") || s.startsWith("0036")) {
-                    int k = s.indexOf("max ");
-                    if (k > 0) {
-                        int e = k + 4;
-                        while (e < s.length() && Character.isDigit(s.charAt(e))) e++;
-                        int v = Integer.parseInt(s.substring(k + 4, e));
-                        if (s.startsWith("0035")) m[0] = v;
-                        else m[1] = v;
-                    }
-                }
-            }
-            p.waitFor();
-        } catch (Throwable ignored) {
-        }
-        return m;
-    }
-
-    /**
-     * 真机测试用的 root 命令行客户端：{@code HelperMain --client <pkg> [--n N] <op> [args…]}（只有 root 对端会被放行）。
-     * 截图类把字节数和耗时打印出来；--n N 重复 N 次并给 p50/p95。
-     */
-    static void client(String[] a) throws Exception {
-        String pkg = a[1];
-        int k = 2, n = 1;
-        if (a.length > 3 && a[2].equals("--n")) {
-            n = Integer.parseInt(a[3]);
-            k = 4;
-        }
-        String[] rest = new String[a.length - k - 1];
-        System.arraycopy(a, k + 1, rest, 0, rest.length);
-        String line = FsProtocol.encode(a[k], rest);
-        LocalSocket s = new LocalSocket();
-        long c0 = SystemClock.uptimeMillis();
-        s.connect(new android.net.LocalSocketAddress(FsProtocol.socketName(pkg), android.net.LocalSocketAddress.Namespace.ABSTRACT));
-        long c1 = SystemClock.uptimeMillis();
-        DataInputStream in = new DataInputStream(new BufferedInputStream(s.getInputStream()));
-        DataOutputStream out = new DataOutputStream(s.getOutputStream());
-        long[] d = new long[n];
-        FsProtocol.Resp last = null;
-        for (int i = 0; i < n; i++) {
-            long t = System.nanoTime();
-            FsProtocol.writeRequest(out, line);
-            last = FsProtocol.readResponse(in);
-            d[i] = (System.nanoTime() - t) / 1000000L;
-        }
-        s.close();
-        String body = last.status == 0 && last.body.length > 0 && (a[k].startsWith("shot")) ? "<" + last.body.length + " bytes>" : last.text();
-        if (n == 1) System.out.println("st=" + last.status + " " + d[0] + "ms connect=" + (c1 - c0) + "ms " + body);
-        else {
-            long[] q = d.clone();
-            java.util.Arrays.sort(q);
-            System.out.println(a[k] + " n=" + n + " p50=" + q[n / 2] + "ms p95=" + q[Math.min(n - 1, (int) Math.ceil(n * 0.95) - 1)] + "ms min="
-                    + q[0] + " max=" + q[n - 1] + " st=" + last.status + " " + (body.length() > 300 ? body.substring(0, 300) + "…" : body));
-        }
-    }
 }

@@ -177,8 +177,6 @@ final class PermSetupPage extends Console.BuiltPage {
                     StatusProbe.rememberClipboard(c.act.getApplicationContext(), Boolean.TRUE);
                 }
             });
-        } else if (PermSetup.ASSISTANT.equals(id)) {
-            c.openAssistRole();   // ★ feat/assist-role：和「高级 › 设为默认助理」同一套跳转顺序
         } else if (PermSetup.BATTERY.equals(id)) {
             batteryAction();
         } else if (PermSetup.CLOUD_TTS.equals(id)) {
@@ -223,11 +221,7 @@ final class PermSetupPage extends Console.BuiltPage {
     }
 
     private void batteryAction() {
-        ConsoleStatus.Snapshot s = mSnap;
-        if (s != null && Boolean.TRUE.equals(s.rootOk)) {
-            c.joinBatteryWhitelist(mRefresh);
-            return;
-        }
+        // [mika-route F] rootOk 分支已删：joinBatteryWhitelist() 本来就是开系统设置（D 批已改），直接走设置页。
         Intent it = new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:" + c.act.getPackageName()));
         if (!open(it, null)) open(new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS), "在列表里把本 App 设为「不优化」");
     }

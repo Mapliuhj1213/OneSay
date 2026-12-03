@@ -22,16 +22,15 @@ public final class ActionRoute {
     private static final String[] NONE = new String[0];
 
     /**
-     * 点按顺序。root 路径保持原来的「助手节点点击 → 助手注入」（安卓 8 上注入一直好使，不往中间插别的）；
-     * 两者都在时以无障碍为主：无障碍节点点击 → 助手节点点击 → 无障碍手势 → 助手注入。
+     * 点按顺序。两者都在时以无障碍为主：无障碍节点点击 → 助手节点点击 → 无障碍手势 → 助手注入；
+     * 只有助手时「助手节点点击 → 助手注入」。
      */
     public static String[] tap(Route r) {
         if (r == null) return NONE;
         switch (r) {
             case A11Y_FIRST: return new String[]{A11Y_NODE, HELPER_NODE, A11Y_GESTURE, HELPER_INJECT};
             case A11Y_ONLY: return new String[]{A11Y_NODE, A11Y_GESTURE};
-            case HELPER:
-            case HELPER_ROOT: return new String[]{HELPER_NODE, HELPER_INJECT};
+            case HELPER: return new String[]{HELPER_NODE, HELPER_INJECT};
             default: return NONE;
         }
     }
@@ -48,8 +47,7 @@ public final class ActionRoute {
         switch (r) {
             case A11Y_FIRST: return new String[]{A11Y, HELPER};
             case A11Y_ONLY: return new String[]{A11Y};
-            case HELPER:
-            case HELPER_ROOT: return new String[]{HELPER};
+            case HELPER: return new String[]{HELPER};
             default: return NONE;
         }
     }

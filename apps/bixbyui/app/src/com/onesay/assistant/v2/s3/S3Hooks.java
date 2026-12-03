@@ -1,7 +1,10 @@
 package com.onesay.assistant.v2.s3;
 
 import android.content.Context;
+import android.content.Intent;
+import android.net.Uri;
 import android.os.PowerManager;
+import android.provider.Settings;
 import android.util.Log;
 import android.widget.LinearLayout;
 
@@ -163,15 +166,15 @@ public final class S3Hooks {
         }
     }
 
-    /** 只在用户点按钮时调用（绝不静默执行）：经 root 守护把本 App 加进 deviceidle 白名单。后台线程。 */
-    public static String whitelistByRoot(Context ctx) {
+    /** [mika-route D] whitelistByRoot（dumpsys deviceidle 白名单）已删：加白名单改走系统设置页（用户自己点允许）。
+     * 只在用户点按钮时调用（绝不静默执行）。 */
+    public static void openBatteryWhitelistSettings(Context ctx) {
         try {
-            com.onesay.assistant.v2.executor.ShellExecutor.ShellResponse r = new com.onesay.assistant.v2.executor.ShellExecutor(ctx)
-                    .execute("dumpsys deviceidle whitelist +" + ctx.getPackageName());
-            Log.i(TAG, "[S3] 用户点击：加入电池白名单 rc=" + r.rc + " " + r.output);
-            return r.isSuccess() ? "已加入电池优化白名单" : "没成功：" + r.output;
+            Intent it = new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:" + ctx.getPackageName()));
+            it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            ctx.startActivity(it);
         } catch (Throwable t) {
-            return "没成功：" + t.getMessage();
+            Log.w(TAG, "[S3] 打不开电池优化设置：" + t);
         }
     }
 
@@ -259,23 +262,11 @@ public final class S3Hooks {
             if (!batteryWhitelisted(act)) {
                 LinearLayout g = host.group(root, "准点");
                 final com.onesay.assistant.v2.kernel.ConsoleHost.Row[] wl = new com.onesay.assistant.v2.kernel.ConsoleHost.Row[1];
-                wl[0] = host.actionRow(g, "电池优化白名单", "不在白名单，熄屏久了定时任务会晚", "加入", new Runnable() {
+                wl[0] = host.actionRow(g, "电池优化白名单", "不在白名单，熄屏久了定时任务会晚", "去设置", new Runnable() {
                     @Override public void run() {
-                        com.onesay.assistant.v2.util.Threads.start("s3-whitelist", new Runnable() {
-                            @Override public void run() {
-                                final String msg = whitelistByRoot(act);
-                                final boolean ok = batteryWhitelisted(act);
-                                host.ui(new Runnable() {
-                                    @Override public void run() {
-                                        host.toast(msg);
-                                        if (ok) {
-                                            wl[0].setSub("已加入");
-                                            wl[0].setSubTone(com.onesay.assistant.v2.kernel.ConsoleHost.TONE_OK);
-                                        }
-                                    }
-                                });
-                            }
-                        });
+                        // [mika-route D] 不再 root 加白名单：打开系统设置，用户自己点「允许」（回来后进页面会重新检测）
+                        openBatteryWhitelistSettings(act);
+                        host.toast("在打开的设置页里把 OneSay 设为「不进行电池优化」");
                     }
                 });
                 wl[0].setSubTone(com.onesay.assistant.v2.kernel.ConsoleHost.TONE_WARN);

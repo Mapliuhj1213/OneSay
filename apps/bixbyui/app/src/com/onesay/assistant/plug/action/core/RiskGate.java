@@ -99,6 +99,22 @@ public final class RiskGate {
                 && !STRICT_ORDER.matcher(STRICT_SOFT.matcher(t).replaceAll("")).find();
     }
 
+    /** 搜索框（名字 / 资源 id 带搜索 / 查找 / search）：回车 = 查东西，不是对外发。 */
+    static final Pattern SEARCHY = Pattern.compile("搜索|查找|search|query|find", Pattern.CASE_INSENSITIVE);
+
+    /**
+     * ★ P0-1：type + enter 也要过闸 —— 回车本身就是提交（聊天框里 = 发送，表单里 = 提交）。
+     * 搜索框除外；enter=false 时等同 4 参版。调用方（MikaExec.consent / paceSite）把步骤的 enter 位传进来。
+     */
+    public static Irrev detect(String verb, String name, String resourceId, boolean editable, boolean enter) {
+        if ("type".equals(verb) && enter) {
+            String s = (name == null ? "" : name) + " " + (resourceId == null ? "" : resourceId);
+            if (SEARCHY.matcher(s).find()) return null;
+            return Irrev.SEND;
+        }
+        return detect(verb, name, resourceId, editable);
+    }
+
     /** 按目标元素的名字 / 资源 id 认不可逆动作（只对改界面的点 / 回车）。 */
     public static Irrev detect(String verb, String name, String resourceId, boolean editable) {
         if (!"tap".equals(verb) && !"key".equals(verb) && !"long".equals(verb)) return null;

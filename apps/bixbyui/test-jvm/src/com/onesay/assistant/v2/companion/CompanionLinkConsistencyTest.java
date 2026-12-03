@@ -302,7 +302,8 @@ public class CompanionLinkConsistencyTest {
         assertTrue("闹钟先走伴侣连接", cc.indexOf("callClockViaLink(cmd)") < cc.indexOf("sendOrderedBroadcast"));
 
         String br = src("app/src/" + pkgPath("brief") + "BriefStateReceiver.java");
-        assertTrue("简报先经时钟连接对账（不要 root）", br.indexOf("briefStateViaLink(app)") > 0 && br.indexOf("briefStateViaLink(app)") < br.indexOf("BriefState.VERIFY_CMD"));
+        assertTrue("简报只经时钟连接对账（不要 root）", br.indexOf("briefStateViaLink(app)") > 0);
+        assertFalse("VERIFY_CMD 已删，接收端不再有 shell 回退", br.contains("BriefState.VERIFY_CMD") || br.contains("ShellExecutor"));
 
         String link = src(ASSISTANT_SRC + "CompanionLink.java");
         assertTrue("发现：签名", link.contains("checkSignatures(app.getPackageName(), p.pkg)"));
