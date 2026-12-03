@@ -217,6 +217,18 @@ sh build.sh test     # 跑全部单元测试
 - **P9 / B1–B5 walk 修复**：不再整枝剪不可见节点（子孙挂祖父，hidden 只记未进树者）；`ClickFallback`（面积/高度上限 + 对外动作 guard，只拦第二通道重敲）；`ChangeWait` 550ms 备用探针；读到 0/1 元素时再读一次比指纹记 `changedDuringRead`。
 - **单测**：8323 个，53 失败 = mika-route 基线，零新增失败。
 
+> **状态（2026-12-03）**：GitHub 上的本分支目前是一次快照提交（`9337283`），不是本地 15 个提交的完整历史；本地已删的 104 个文件在 GitHub 分支上还留着旧版，尚未删除——见下。等下次用正常 git push 同步时一并清理，之前不要把 GitHub 上的分支当成本地分支的完整镜像。
+>
+> 本地已删、GitHub 上仍留着的 104 个文件（按组）：
+>
+> - Vyrse 明文通道整组（23 个）：`plug/vyrse/core/`、`v2/vyrse/`、`VyrsePlugin`、`docs/COMPAT_VYRSE.md`、`tools/vyrse-interop/` 及相关测试。
+> - root / 提权（18 个）：`plug/rootcmd/`、`v2/mikaplug/RootCmd`、`v2/platform/RootOps`、`libs/plugins/exec-root/`、`tools/kdaemon/`（守护脚本与测试数据，含 `.der`）。
+> - 默认助理（19 个）：`v2/assist/` 全组、`onesay_assist.xml`、`onesay_voice_interaction.xml`、`onesay_recognition_service.xml`、`tools/assist/` 及相关测试。
+> - 热词 / 声纹 / 离线 ASR（39 个）：`v2/wake/` 全组、`MicListenTileService`、`keywake/DoubleTap`、`v2/asr/SpeakerVerifier`、`VoiceprintEnrollController`、`kws_keywords`、`fetch_kws_model.sh`、`vendor/sherpa/`（含 2 个 `.so`）及相关测试。
+> - 其他（5 个）：`v2/brief/BriefRemote`、`v2/executor/ExecProtocol`、`ExecRequestFile` 及相关测试。
+>
+> 完整清单：`git diff --name-only --diff-filter=D 24f2087 mika-route`。
+
 ## 隐私
 
 - Key 只存在本机：手机上用 Android Keystore 加密后写入应用私有存储，加密失败就不保存。带 Key 的请求只走 https / wss，不跟随重定向。
